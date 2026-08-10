@@ -16,10 +16,34 @@ the vit arm is the control that separates them.
 
 Usage
 -----
+    python scripts/train_stage1.py --config configs/stage1_conv.yaml
+    python scripts/train_stage1.py --config configs/stage1_vit.yaml
+
+    # or the equivalent flags directly, config-free:
     python scripts/train_stage1.py --decoder conv --steps 20000 --batch 8
     python scripts/train_stage1.py --decoder vit  --steps 20000 --batch 4 \
         --rae-root ../RAE \
         --pretrained ../RAE/models/decoders/dinov2/wReg_base/ViTXL_n08_i512/model.pt
+
+--config loads a YAML file as argument *defaults* -- any flag also given on
+the command line still wins, so `--config configs/stage1_conv.yaml --steps 100`
+works for a quick smoke test. Nested keys flatten with `_` (a `wandb:` block
+with `project:` becomes `wandb_project`), matching the flag dests below.
+
+Logs to Weights & Biases by default (project "FUNDATIONAL-RAE", entity
+"imagine-laboratory-conare"; auth via the WANDB_API_KEY env var -- never
+hardcode the key). Pass --no-wandb to disable. Every log_interval step logs
+the scalar metrics plus an RGB and a depth grid (real on top, reconstruction
+below) for a couple of random val samples -- this is a step-based run, not
+epoch-based, so images ride the same clock as everything else rather than a
+separate, much coarser val_interval. Full val-set PSNR/L1 still only runs
+every val_interval step, since that's a real pass over the val loader.
+
+Every fid_kid_interval steps (default 5) also re-scores FID/KID -- same
+torchmetrics setup as scripts/eval_recon.py -- from scratch against just the
+current train batch, as a cheap in-loop trend line. It is not a substitute
+for eval_recon.py's proper test-set numbers: batch-sized N makes FID's bias
+term dominate and KID noisy: watch the trend, not the absolute value.
 """
 
 from __future__ import annotations
@@ -32,15 +56,35 @@ import time
 from copy import deepcopy
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn.functional as F
+import torchvision.utils as vutils
+import yaml
 from torch.utils.data import DataLoader
+
+try:
+    import wandb
+except ImportError:
+    wandb = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data.pineapple import PineappleH5, collate  # noqa: E402
 from src.losses.stage1 import Stage1Loss  # noqa: E402
 from src.models.disc import build_discriminator  # noqa: E402
 from src.models.rgbd_rae import RGBDRae  # noqa: E402
+
+
+def flatten_dict(d: dict, parent_key: str = "", sep: str = "_") -> dict:
+    """Nested YAML config -> flat dict of argparse dest names, types preserved."""
+    items: dict = {}
+    for k, v in d.items():
+        key = f"{parent_key}{sep}{k}" if parent_key else k
+        if isinstance(v, dict):
+            items.update(flatten_dict(v, key, sep))
+        else:
+            items[key] = v
+    return items
 
 
 def cosine_with_warmup(step: int, total: int, warmup: int, base: float, final: float) -> float:
@@ -84,8 +128,38 @@ def validate(model, loader, device, max_batches: int = 20) -> dict:
     return out
 
 
+@torch.no_grad()
+def reconstruct_grid(model, dataset, device, n_samples: int = 2) -> dict:
+    """Sample `n_samples` val items and pair each with its reconstruction.
+
+    Single-process script, no DistributedSampler to worry about, so this can
+    just index the dataset directly. Depth is repeated to 3 channels so it can
+    share a grid with RGB; both stay in the model's native [0, 1] range
+    (matching `validate` above) rather than being renormalised per-image,
+    since that would hide real quality differences between real and recon.
+    """
+    model.eval()
+    idxs = np.random.choice(len(dataset), n_samples, replace=False)
+    items = [dataset[int(i)] for i in idxs]
+    rgb = torch.stack([it["rgb"] for it in items]).to(device)
+    depth = torch.stack([it["depth"] for it in items]).to(device)
+    rgb = (rgb + 1) / 2
+    depth = (depth + 1) / 2
+
+    out = model(rgb).clamp(0, 1)
+    grids = {"rgb": vutils.make_grid(torch.cat([rgb, out[:, :3]], dim=0), nrow=n_samples)}
+    if out.shape[1] > 3:
+        real_d = depth.repeat(1, 3, 1, 1)
+        recon_d = out[:, 3:4].repeat(1, 3, 1, 1)
+        grids["depth"] = vutils.make_grid(torch.cat([real_d, recon_d], dim=0), nrow=n_samples)
+    model.train()
+    return grids
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--config", type=Path, default=None,
+                     help="YAML file of flag defaults; explicit CLI flags still override it")
     ap.add_argument("--h5", type=Path, default=Path("data/pineapple_960x544.h5"))
     ap.add_argument("--decoder", choices=("conv", "vit"), default="conv")
     ap.add_argument("--out", type=Path, default=None)
@@ -116,10 +190,44 @@ def main() -> None:
     ap.add_argument("--log-interval", type=int, default=50)
     ap.add_argument("--val-interval", type=int, default=1000)
     ap.add_argument("--ckpt-interval", type=int, default=2000)
+    # weights & biases
+    ap.add_argument("--wandb", dest="wandb_enabled", action="store_true", default=True)
+    ap.add_argument("--no-wandb", dest="wandb_enabled", action="store_false",
+                     help="disable W&B logging (e.g. offline runs)")
+    ap.add_argument("--wandb-project", default="FUNDATIONAL-RAE")
+    ap.add_argument("--wandb-entity", default="imagine-laboratory-conare")
+    ap.add_argument("--wandb-run-name", default=None)
+    ap.add_argument("--wandb-recon-samples", type=int, default=2,
+                     help="RGB+depth reconstructions logged per validation")
+    ap.add_argument("--fid-kid-interval", type=int, default=5,
+                     help="steps between FID/KID snapshots against the current train batch")
+
     args = ap.parse_args()
+    if args.config is not None:
+        flat_cfg = flatten_dict(yaml.safe_load(args.config.read_text()) or {})
+        valid = {a.dest for a in ap._actions}
+        unknown = set(flat_cfg) - valid
+        if unknown:
+            raise ValueError(f"{args.config}: unknown config key(s) {sorted(unknown)}")
+        ap.set_defaults(**flat_cfg)
+        args = ap.parse_args()  # re-parse: CLI flags still override config values
 
     out_dir = args.out or Path(f"runs/stage1_{args.decoder}")
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.wandb_enabled and wandb is None:
+        raise RuntimeError("--wandb requires the wandb package (pip install wandb) "
+                            "or pass --no-wandb")
+    if args.wandb_enabled:
+        # Picks up WANDB_API_KEY from the environment; never pass a key in code.
+        wandb.init(
+            project=args.wandb_project,
+            entity=args.wandb_entity,
+            name=args.wandb_run_name or out_dir.name,
+            config={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+            dir=str(out_dir),
+        )
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
@@ -161,6 +269,19 @@ def main() -> None:
     ).to(device)
     print("loss schedule (RAE ratios, scaled to this dataset):")
     print(crit.schedule_table())
+
+    fid = kid = None
+    if args.wandb_enabled:
+        # Same FID/KID setup as scripts/eval_recon.py, but re-scored from scratch
+        # (reset + update + compute) against just the current train batch every
+        # fid_kid_interval steps -- a cheap in-loop snapshot, not a substitute for
+        # eval_recon.py's proper test-set run.
+        from torchmetrics.image import FrechetInceptionDistance, KernelInceptionDistance
+        fid = FrechetInceptionDistance(feature=2048, normalize=False).to(device)
+        kid_subset = min(100, max(2, args.batch // 4))
+        kid = KernelInceptionDistance(
+            feature=2048, subset_size=kid_subset, subsets=100, normalize=False
+        ).to(device)
 
     ema = deepcopy(model.decoder).eval().requires_grad_(False)
     opt = torch.optim.AdamW(model.trainable_parameters(), lr=args.lr,
@@ -214,6 +335,20 @@ def main() -> None:
                 m.update(dm)
                 disc.eval()
 
+            if args.wandb_enabled and step % args.fid_kid_interval == 0:
+                o8 = (rgb.clamp(0, 1) * 255).round().to(torch.uint8)
+                r8 = (out[:, :3].detach().clamp(0, 1) * 255).round().to(torch.uint8)
+                fid.reset()
+                kid.reset()
+                fid.update(o8, real=True)
+                fid.update(r8, real=False)
+                kid.update(o8, real=True)
+                kid.update(r8, real=False)
+                kid_mean, kid_std = kid.compute()
+                wandb.log({"recon/fid": fid.compute().item(),
+                           "recon/kid_mean": kid_mean.item(),
+                           "recon/kid_std": kid_std.item()}, step=step)
+
             if step % args.log_interval == 0:
                 sps = (step + 1) / (time.time() - t0)
                 msg = " ".join(
@@ -221,6 +356,19 @@ def main() -> None:
                     for k, v in m.items())
                 print(f"[{step:6d}/{args.steps}] lr {lr:.2e} {msg} | {sps:.2f} it/s",
                       flush=True)
+                if args.wandb_enabled:
+                    log = {k: v.item() if torch.is_tensor(v) else v
+                           for k, v in m.items() if isinstance(v, (float, int)) or torch.is_tensor(v)}
+                    # Same cadence as the scalar metrics above -- this is a step-based
+                    # run, not epoch-based, so there is no natural "end of epoch" to
+                    # hang image logging off; log_interval is the one clock everything
+                    # already ticks to. reconstruct_grid is cheap (2 samples, no_grad).
+                    grids = reconstruct_grid(model, val, device, args.wandb_recon_samples)
+                    caption = f"step {step} (top: real, bottom: recon)"
+                    images = {f"recon/{k}": wandb.Image(g, caption=caption)
+                              for k, g in grids.items()}
+                    wandb.log({"train/lr": lr, "train/it_per_s": sps,
+                               **{f"train/{k}": x for k, x in log.items()}, **images}, step=step)
 
             if step > 0 and step % args.val_interval == 0:
                 v = validate(model, vl, device)
@@ -228,11 +376,15 @@ def main() -> None:
                 print(f"  VAL step {step}: " +
                       "  ".join(f"{k} {x:.4f}" for k, x in v.items()), flush=True)
                 (out_dir / "history.json").write_text(json.dumps(hist, indent=2))
+                if args.wandb_enabled:
+                    wandb.log({f"val/{k}": x for k, x in v.items()}, step=step)
 
             if step > 0 and step % args.ckpt_interval == 0:
+                # One rolling file, not one per interval -- ckpt_interval controls
+                # how often it's refreshed, not how many checkpoints pile up on disk.
                 torch.save({"step": step, "decoder": model.decoder.state_dict(),
                             "ema": ema.state_dict(), "args": vars(args)},
-                           out_dir / f"ckpt_{step:07d}.pt")
+                           out_dir / "last.pt")
             step += 1
 
     v = validate(model, vl, device)
@@ -242,6 +394,12 @@ def main() -> None:
     (out_dir / "history.json").write_text(json.dumps(hist, indent=2))
     print(f"\ndone. final: " + "  ".join(f"{k} {x:.4f}" for k, x in v.items()))
     print(f"checkpoints in {out_dir}")
+    if args.wandb_enabled:
+        grids = reconstruct_grid(model, val, device, args.wandb_recon_samples)
+        caption = f"step {step} (top: real, bottom: recon)"
+        images = {f"recon/{k}": wandb.Image(g, caption=caption) for k, g in grids.items()}
+        wandb.log({**{f"val/{k}": x for k, x in v.items()}, **images}, step=step)
+        wandb.finish()
 
 
 if __name__ == "__main__":
