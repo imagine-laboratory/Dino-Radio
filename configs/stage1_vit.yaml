@@ -12,7 +12,9 @@ out_channels: 4
 workers: 8
 
 steps: 20000
-batch: 16                 # smaller than the conv arm: ViT-XL decoder is heavier
+batch: 6                  # smaller than the conv arm: ViT-XL decoder is heavier
+                           # probed max on this L40S (44.4 GiB) is 7 (41.80 GiB peak,
+                           # ~6% headroom); 6 leaves ~17% headroom over a 20k-step run
 lr: 0.0002
 final_lr: 0.00002
 warmup_frac: 0.0625      # RAE: 1 of 16 epochs
