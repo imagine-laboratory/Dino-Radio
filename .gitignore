@@ -1,0 +1,50 @@
+# Two gitignore gotchas this file works around:
+#   1. '#' only starts a comment at the START of a line -- a trailing comment
+#      becomes part of the pattern, so every comment here is on its own line.
+#   2. A pattern without a leading '/' matches at ANY depth, so a bare `data/`
+#      would also ignore `src/data/`. Everything meant to be repo-root-only is
+#      anchored with a leading slash.
+
+# Environments -- recreated from environment.yml / requirements.txt
+.venv/
+venv/
+env/
+.conda/
+
+# Data. The HDF5 is 9.6 GB and is rebuilt from the source zips in ~3 min:
+#   python scripts/build_h5.py --out data/pineapple_960x544.h5
+#   python scripts/make_splits.py --h5 data/pineapple_960x544.h5
+/data/
+
+# Derived artefacts, all regenerable.
+#   exports/   ImageFolder exports + RAE reconstructions
+#   reports/   montages, baseline metrics, probe figures
+#   runs/      stage-1 training outputs
+#   artifacts/, models/   RAE checkpoints from `hf download`
+/exports/
+/reports/
+/runs/
+/artifacts/
+/models/
+/wandb/
+
+# Checkpoints and large binaries
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.h5
+*.hdf5
+*.npz
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
