@@ -4,6 +4,20 @@ Joint RGB + depth + bounding-box generation in a Representation-Autoencoder
 latent, on a pineapple aerial dataset. See [DESIGN.md](DESIGN.md) for the
 architecture rationale and the experiment plan.
 
+## Environment
+
+```bash
+conda env create -f environment.yml   # first time
+conda env update -f environment.yml -n depthlora --prune   # after environment.yml changes
+conda activate depthlora
+```
+
+One environment runs both stage-1 training arms — the vit arm imports RAE's
+`GeneralDecoder` as plain source via `--rae-root`, so it doesn't need RAE's own
+environment. CUDA wheels are pinned to cu128; see the comment at the top of
+[environment.yml](environment.yml) if your driver reports a different max
+CUDA version.
+
 ## Data pipeline
 
 ```bash
@@ -61,3 +75,49 @@ the dihedral group are unaffected.
 
 `has_labels` gates the box losses — frames without it were never annotated, and
 are not verified-empty images.
+
+## Stage-1 training
+
+Frozen DINOv2 encoder, a decoder trained to reconstruct RGB + depth. Two
+decoder arms share one script, run from a YAML config rather than long flag
+lists:
+
+```bash
+python scripts/train_stage1.py --config configs/stage1_conv.yaml   # conv decoder, from scratch
+python scripts/train_stage1.py --config configs/stage1_vit.yaml    # RAE's pretrained ViT-XL, fine-tuned
+```
+
+Running both matters: swapping architecture *and* fine-tuning at once would
+confound "convolutional beats ViT" with "trained on pineapples beats
+ImageNet" — the vit arm is the control that separates them. The vit config
+additionally needs a checked-out RAE repo on disk at `rae_root:`.
+
+A config file sets argument *defaults* — any flag also passed on the command
+line still overrides it, so a quick smoke test doesn't need its own config:
+
+```bash
+python scripts/train_stage1.py --config configs/stage1_conv.yaml --steps 100 --val-interval 50
+```
+
+`configs/*.yaml` keys map onto `scripts/train_stage1.py`'s flags (nested
+blocks flatten with `_`, e.g. `wandb: {project: ...}` → `--wandb-project`);
+run `python scripts/train_stage1.py --help` for the full flag list and
+defaults.
+
+Runs log to Weights & Biases by default (project `FUNDATIONAL-RAE`, entity
+`imagine-laboratory-conare`), reading `WANDB_API_KEY` from the environment —
+set it before training, and pass `--no-wandb` / set `wandb.enabled: false` to
+turn it off. Training is step-based, not epoch-based, so logging follows one
+clock throughout: every `log_interval` step logs the scalar training metrics
+*and* an RGB + depth reconstruction grid (real samples on top, reconstructions
+below, a couple of random val examples). A full val-set pass (PSNR/L1 over
+the val loader) is heavier and stays on the coarser `val_interval`.
+Checkpoints, `args.json`, and `history.json` are written locally to
+`runs/stage1_<decoder>/` regardless of W&B.
+
+Every `fid_kid_interval` steps (default 5) also logs FID/KID — the same
+torchmetrics setup as [scripts/eval_recon.py](scripts/eval_recon.py) — rescored
+from scratch against just the current train batch, as a cheap trend line
+during training. It's not a substitute for `eval_recon.py`'s proper test-set
+numbers: at batch-sized N, FID's bias term dominates and KID is noisy, so
+treat it as a trend, not an absolute score.

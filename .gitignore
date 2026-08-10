@@ -27,6 +27,7 @@ env/
 /artifacts/
 /models/
 /wandb/
+/slurm/
 
 # Checkpoints and large binaries
 *.pt
