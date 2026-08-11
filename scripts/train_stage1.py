@@ -187,6 +187,15 @@ def main() -> None:
     # vit decoder
     ap.add_argument("--rae-root", type=Path, default=Path("../RAE"))
     ap.add_argument("--pretrained", type=Path, default=None)
+    ap.add_argument("--vit-unfreeze-last-n-blocks", type=int, default=None,
+                     help="freeze all pretrained ViT decoder transformer blocks except "
+                          "the last N (decoder_pred and decoder_norm always stay "
+                          "trainable); default None fully fine-tunes every block")
+    # conv decoder
+    ap.add_argument("--mid-blocks", type=int, default=None,
+                     help="ResBlocks at the bottleneck (full latent res, before any "
+                          "upsampling); default None falls back to ConvDecoder's "
+                          "blocks_per_stage (2)")
     ap.add_argument("--log-interval", type=int, default=50)
     ap.add_argument("--val-interval", type=int, default=1000)
     ap.add_argument("--ckpt-interval", type=int, default=2000)
@@ -246,6 +255,8 @@ def main() -> None:
         noise_tau=args.noise_tau,
         rae_root=args.rae_root,
         pretrained_path=args.pretrained,
+        unfreeze_last_n_blocks=args.vit_unfreeze_last_n_blocks,
+        mid_blocks=args.mid_blocks,
     ).to(device)
     n_train = sum(p.numel() for p in model.decoder.parameters() if p.requires_grad)
     print(f"decoder: {args.decoder}, {n_train/1e6:.1f}M trainable params, "
