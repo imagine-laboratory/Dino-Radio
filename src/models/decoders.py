@@ -69,13 +69,20 @@ class ConvDecoder(nn.Module):
         out_channels: int = 4,
         widths: tuple[int, ...] = (512, 256, 128, 64),
         blocks_per_stage: int = 2,
+        mid_blocks: int | None = None,
     ) -> None:
         super().__init__()
         self.out_channels = out_channels
         self.upsample_factor = 2 ** len(widths)
 
+        # mid_blocks defaults to blocks_per_stage (old behaviour). Broken out
+        # separately because the bottleneck (full latent resolution, 32x32) is
+        # the cheapest place to add capacity -- adding blocks_per_stage depth
+        # to every upsampled stage instead costs far more compute for the same
+        # parameter count.
+        mid_blocks = blocks_per_stage if mid_blocks is None else mid_blocks
         self.stem = nn.Conv2d(latent_dim, widths[0], 3, padding=1)
-        self.mid = nn.Sequential(*[ResBlock(widths[0]) for _ in range(blocks_per_stage)])
+        self.mid = nn.Sequential(*[ResBlock(widths[0]) for _ in range(mid_blocks)])
 
         stages = []
         for i, w in enumerate(widths):
@@ -137,6 +144,7 @@ class ViTDecoder(nn.Module):
         decoder_patch_size: int = 16,
         out_channels: int = 4,
         pretrained_path: str | Path | None = None,
+        unfreeze_last_n_blocks: int | None = None,
     ) -> None:
         super().__init__()
         import sys
@@ -194,6 +202,27 @@ class ViTDecoder(nn.Module):
         self.register_buffer("enc_mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
         self.register_buffer("enc_std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
 
+        if unfreeze_last_n_blocks is not None:
+            self._freeze_early_blocks(unfreeze_last_n_blocks)
+
+    def _freeze_early_blocks(self, n: int) -> None:
+        """Freeze everything but the last `n` transformer blocks.
+
+        `decoder_pred` is not touched here -- it's already a fresh head after
+        the 3->out_channels widening above and stays trainable regardless of
+        `n`, since it has no pretrained prior to protect and needs full
+        capacity to learn the new channel. `decoder_norm` is left trainable
+        too (cheap, and feeds directly into that head). Everything upstream of
+        the kept blocks (patch->decoder-hidden projection, the early/mid
+        transformer blocks) is frozen to preserve the pretrained RGB prior.
+        """
+        layers = self.decoder.decoder_layers
+        if not 0 <= n <= len(layers):
+            raise ValueError(f"unfreeze_last_n_blocks={n} out of range for {len(layers)} layers")
+        self.decoder.decoder_embed.requires_grad_(False)
+        for layer in layers[: len(layers) - n]:
+            layer.requires_grad_(False)
+
     @property
     def last_layer(self) -> nn.Parameter:
         return self.decoder.decoder_pred.weight
@@ -224,10 +253,11 @@ def build_decoder(kind: str, **kw) -> nn.Module:
     if kind == "conv":
         return ConvDecoder(**{k: v for k, v in kw.items()
                               if k in ("latent_dim", "out_channels", "widths",
-                                       "blocks_per_stage")})
+                                       "blocks_per_stage", "mid_blocks")})
     if kind == "vit":
         return ViTDecoder(**{k: v for k, v in kw.items()
                              if k in ("rae_root", "decoder_config_path", "latent_dim",
                                       "num_patches", "decoder_patch_size",
-                                      "out_channels", "pretrained_path")})
+                                      "out_channels", "pretrained_path",
+                                      "unfreeze_last_n_blocks")})
     raise ValueError(f"unknown decoder kind {kind!r}")

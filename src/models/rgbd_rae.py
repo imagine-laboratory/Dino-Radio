@@ -80,7 +80,7 @@ class RGBDRae(nn.Module):
         return self.decoder.last_layer
 
     def trainable_parameters(self):
-        return self.decoder.parameters()
+        return (p for p in self.decoder.parameters() if p.requires_grad)
 
     @torch.no_grad()
     def encode(self, rgb: torch.Tensor) -> torch.Tensor:
