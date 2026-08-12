@@ -180,6 +180,10 @@ def main() -> None:
     ap.add_argument("--disc-upd-frac", type=float, default=6 / 16)
     ap.add_argument("--disc-start-frac", type=float, default=8 / 16)
     ap.add_argument("--disc", choices=("patchgan", "dino", "none"), default="patchgan")
+    ap.add_argument("--disc-depth", action="store_true", default=False,
+                     help="joint RGB+depth critic (4-channel input) instead of RGB only; "
+                          "makes cross-modal consistency an explicit training signal, "
+                          "and puts the depth terms back into the adaptive GAN weight")
     ap.add_argument("--disc-weight", type=float, default=0.75)
     ap.add_argument("--perceptual-weight", type=float, default=1.0)
     ap.add_argument("--depth-weight", type=float, default=1.0)
@@ -264,8 +268,20 @@ def main() -> None:
 
     disc, disc_aug = (None, None)
     if args.disc != "none":
-        disc, disc_aug = build_discriminator(args.disc, rae_root=args.rae_root)
+        if args.disc_depth:
+            if args.disc != "patchgan":
+                raise SystemExit(
+                    f"--disc-depth needs a critic whose input width is "
+                    f"configurable; {args.disc!r} has a fixed 3-channel stem"
+                )
+            if args.out_channels < 4:
+                raise SystemExit("--disc-depth needs --out-channels >= 4")
+        disc, disc_aug = build_discriminator(
+            args.disc, rae_root=args.rae_root,
+            in_ch=4 if args.disc_depth else 3)
         disc = disc.to(device)
+        print(f"discriminator: {args.disc}, "
+              f"{'RGB+depth (4ch, joint)' if args.disc_depth else 'RGB only (3ch)'}")
 
     crit = Stage1Loss(
         total_steps=args.steps,
@@ -277,6 +293,7 @@ def main() -> None:
         disc_weight=args.disc_weight,
         depth_weight=args.depth_weight,
         depth_grad_weight=args.depth_grad_weight,
+        disc_depth=args.disc_depth,
     ).to(device)
     print("loss schedule (RAE ratios, scaled to this dataset):")
     print(crit.schedule_table())
@@ -339,8 +356,8 @@ def main() -> None:
                 with torch.no_grad(), torch.autocast(
                     "cuda", dtype=torch.bfloat16, enabled=device == "cuda"
                 ):
-                    fake = model(rgb)[:, :3].float()
-                d_loss, dm = crit.discriminator_step(fake, rgb, disc_aug)
+                    fake = model(rgb).float()
+                d_loss, dm = crit.discriminator_step(fake, rgb, depth, disc_aug)
                 d_loss.backward()
                 d_opt.step()
                 m.update(dm)
