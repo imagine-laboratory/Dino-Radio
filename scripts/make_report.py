@@ -1,7 +1,13 @@
-"""Build the PDF report: RAE reconstruction + few-shot detection.
+"""Build the PDF report: RAE baseline, trained decoders, few-shot detection.
 
 Generates every figure from the cached artefacts, then lays out a PDF with
 reportlab. Re-runnable: delete reports/figures/ to force regeneration.
+
+Reads three metric files, none of which it computes itself:
+
+    reports/baseline_pretrained_rae.json  §1, from RAE's sampler + eval_recon.py
+    reports/stage1_decoders.json          §2, from eval_stage1.py + eval_recon.py
+    reports/fewshot_detection.json        §3, from fewshot_detection.py
 
     python scripts/make_report.py
 """
@@ -31,6 +37,18 @@ from scripts.fewshot_detection import (  # noqa: E402
 C_RGB, C_DEPTH, C_BOTH = "#2a78d6", "#eb6834", "#1baf7a"
 INK, INK2, MUTED, GRID = "#0b0b0b", "#52514e", "#8a8880", "#e6e5e1"
 SURFACE = "#fcfcfb"
+
+# Section 2 encodes *decoder*, not modality. The untrained baseline is drawn in
+# neutral ink; the CNN family shares a hue and the ViT family shares another, so
+# the two variant pairs read as pairs. Light tint = the weaker arm of each pair.
+C_RGB_L, C_DEPTH_L = "#8fbdf0", "#f5ab8a"
+DECODERS = [
+    ("RAE-pretrained-bs8-bf16", "Pretrained RAE\n(no training)", MUTED),
+    ("conv-scratch", "Conv\n(from scratch)", C_RGB_L),
+    ("conv-bottleneck", "Conv + deep\nbottleneck", C_RGB),
+    ("vit-freeze", "ViT-XL\n(last 6 blocks)", C_DEPTH_L),
+    ("vit-finetuned", "ViT-XL\n(full fine-tune)", C_DEPTH),
+]
 
 plt.rcParams.update({
     "figure.facecolor": SURFACE, "axes.facecolor": SURFACE,
@@ -74,6 +92,132 @@ def fig_reconstruction(kind: str, out: Path, n: int = 3) -> Path:
         axes[r, 0].set_ylabel(f"{psnr:.1f} dB", color=MUTED, fontsize=8)
     fig.suptitle(f"{kind.upper()} reconstruction — pretrained RAE, no fine-tuning",
                  color=INK, fontsize=10, y=0.995)
+    fig.tight_layout()
+    fig.savefig(out, dpi=170, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def fig_decoder_comparison(kind: str, out: Path, n: int = 3) -> Path:
+    """One row per test frame: original, then each decoder's reconstruction."""
+    orig_dir = Path(f"exports/test_{kind}/all")
+    files = sorted(orig_dir.glob("*.png"))
+    idx = np.linspace(0, len(files) - 1, n).astype(int)
+    cols = len(DECODERS) + 1
+
+    fig, axes = plt.subplots(n, cols, figsize=(2.05 * cols, 2.25 * n))
+    for r, i in enumerate(idx):
+        a = np.asarray(Image.open(files[i]).convert("RGB")).astype(np.float32)
+        panels = [(a, "original", None)]
+        for tag, name, col in DECODERS:
+            b = np.asarray(Image.open(Path(f"exports/recon_{kind}/{tag}/{i:06d}.png")
+                                      ).convert("RGB")).astype(np.float32)
+            panels.append((b, name, col))
+
+        for c, (im, ttl, col) in enumerate(panels):
+            ax = axes[r, c]
+            ax.imshow(im / 255)
+            ax.set_xticks([]); ax.set_yticks([])
+            for s in ax.spines.values():
+                s.set_visible(False)
+            if r == 0:
+                ax.set_title(ttl, color=col or INK, fontsize=7.5, pad=5,
+                             fontweight="bold" if col else "normal")
+            if c:
+                psnr = 10 * np.log10(255**2 / ((a - im) ** 2).mean())
+                ax.set_xlabel(f"{psnr:.1f} dB", color=col, fontsize=7.5,
+                              fontweight="bold")
+    what = ("RGB reconstruction" if kind == "rgb" else
+            "Depth — autoencoded by the baseline, predicted from RGB by the trained arms")
+    fig.suptitle(what, color=INK, fontsize=10, y=0.998)
+    # Default padding lets a row's dB label touch the next row's image.
+    fig.tight_layout(h_pad=1.6)
+    fig.savefig(out, dpi=170, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def _blockiness(a: np.ndarray, stride: int = 16) -> float:
+    """Mean |horizontal step| on the patch grid vs off it. 1.0 = no seam."""
+    d = np.abs(np.diff(a, axis=-1))
+    on_grid = (np.arange(d.shape[-1]) + 1) % stride == 0
+    return d[..., on_grid].mean() / d[..., ~on_grid].mean()
+
+
+def fig_patch_seams(out: Path, i: int = 173, y: int = 180, x: int = 180,
+                    s: int = 160) -> Path:
+    """Zoomed depth crop: the ViT token stride is visible as a 16 px tiling."""
+    orig = sorted(Path("exports/test_depth/all").glob("*.png"))
+    panels = [(orig[i], "ground truth", INK),
+              (Path("exports/recon_depth/conv-bottleneck") / f"{i:06d}.png",
+               "Conv + deep bottleneck", C_RGB),
+              (Path("exports/recon_depth/vit-finetuned") / f"{i:06d}.png",
+               "ViT-XL, full fine-tune", C_DEPTH),
+              (Path("exports/recon_depth/vit-freeze") / f"{i:06d}.png",
+               "ViT-XL, last 6 blocks", C_DEPTH_L)]
+
+    # Ratios are measured over the whole test split, not this one crop.
+    idx = np.linspace(0, len(orig) - 1, 40).astype(int)
+    ratios = {}
+    for p, name, _ in panels:
+        d = p.parent if p.parent.name != "all" else None
+        stack = np.stack([np.asarray(Image.open(
+            orig[k] if d is None else d / f"{k:06d}.png").convert("L"),
+            dtype=np.float64) for k in idx])
+        ratios[name] = _blockiness(stack)
+
+    fig, axes = plt.subplots(1, 4, figsize=(11.6, 3.35))
+    for ax, (p, name, col) in zip(axes, panels):
+        crop = np.asarray(Image.open(p).convert("L"))[y:y + s, x:x + s]
+        ax.imshow(crop, cmap="gray", interpolation="nearest")
+        ax.set_title(name, color=col, fontsize=9, pad=6,
+                     fontweight="bold" if col != INK else "normal")
+        ax.set_xlabel(f"seam ratio {ratios[name]:.2f}", color=col, fontsize=8.5,
+                      fontweight="bold")
+        ax.set_xticks([]); ax.set_yticks([])
+        for sp in ax.spines.values():
+            sp.set_color(GRID)
+    fig.suptitle("Depth, 160 px crop enlarged — the ViT decoder's 16 px token grid",
+                 color=INK, fontsize=10, y=1.0)
+    fig.tight_layout()
+    fig.savefig(out, dpi=170, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
+def fig_stage1_curves(out: Path) -> Path:
+    """Validation PSNR against training step for both trained decoders."""
+    runs = [("runs/stage1_conv", "Conv (from scratch)", C_RGB_L, (0, (4, 2))),
+            ("runs/stage1_conv_bottleneck", "Conv + deep bottleneck", C_RGB, "-"),
+            ("runs/stage1_vit_freeze", "ViT-XL (last 6 blocks)", C_DEPTH_L, (0, (4, 2))),
+            ("runs/stage1_vit", "ViT-XL (full fine-tune)", C_DEPTH, "-")]
+    hist = {p: json.loads((Path(p) / "history.json").read_text()) for p, *_ in runs}
+    # Both arms share the RAE loss schedule, so the GAN switches on at the same
+    # step for both; marking it explains the dip that follows.
+    gan_start = int(0.5 * 20000)
+
+    fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.4))
+    for ax, key, ttl in [
+        (axes[0], "val_psnr_rgb", "RGB reconstruction — val PSNR (dB)"),
+        (axes[1], "val_psnr_depth", "Depth from RGB — val PSNR (dB)"),
+    ]:
+        for p, name, col, dash in runs:
+            h = hist[p]
+            ax.plot([e["step"] for e in h], [e[key] for e in h],
+                    color=col, ls=dash, lw=1.9, label=name)
+        ax.axvline(gan_start, color=MUTED, lw=1, ls=(0, (4, 3)))
+        # Top of the axis: the legend sits bottom-right and the curves peak here.
+        ax.annotate("adversarial loss on", (gan_start, ax.get_ylim()[1]),
+                    xytext=(5, -10), textcoords="offset points",
+                    color=MUTED, fontsize=7.5, va="top")
+        ax.set_xlabel("training step", color=INK2)
+        ax.set_title(ttl, color=INK, fontsize=9, loc="left", pad=10)
+        ax.grid(axis="y", lw=0.6)
+        ax.set_axisbelow(True)
+    # Four series will not fit inside either panel without covering the curves.
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=8, labelcolor=INK2,
+               loc="lower center", ncol=4, bbox_to_anchor=(0.5, -0.06))
     fig.tight_layout()
     fig.savefig(out, dpi=170, bbox_inches="tight")
     plt.close(fig)
@@ -228,7 +372,7 @@ def fig_detection_qualitative(h5_path, cache, out: Path, n_shot=10, seed=0, n_im
 # --------------------------------------------------------------------------- #
 
 
-def build_pdf(out: Path, figs: dict, recon: dict, det: dict) -> None:
+def build_pdf(out: Path, figs: dict, recon: dict, det: dict, stage1: dict) -> None:
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_LEFT
     from reportlab.lib.pagesizes import A4
@@ -278,11 +422,14 @@ def build_pdf(out: Path, figs: dict, recon: dict, det: dict) -> None:
     S.append(Paragraph("DepthLoRA-RAE — pretrained RAE reconstruction and "
                        "few-shot pineapple detection", H1))
     S.append(Paragraph(
-        "Two experiments on the pineapple aerial dataset, both using a "
-        "<b>frozen</b> DINOv2 encoder and <b>no training of our own</b>. The first "
-        "measures how well the published RAE autoencoder reproduces our images "
-        "out of the box. The second asks how few labelled images are needed to "
-        "find pineapples, and whether the depth channel helps.", BODY))
+        "Three experiments on the pineapple aerial dataset, all sharing one "
+        "<b>frozen</b> DINOv2 encoder. §1 measures how well the published RAE "
+        "autoencoder reproduces our images out of the box, with no training at "
+        "all. §2 trains four decoders on top of that frozen latent — two "
+        "convolutional, from scratch, and two starting from RAE's pretrained "
+        "ViT-XL — to reconstruct <b>colour and depth together from the colour "
+        "image alone</b>. §3 asks how few labelled images are needed to find "
+        "pineapples, and whether the depth channel helps.", BODY))
 
     # ------------------------------------------------- 1. reconstruction
     S.append(Paragraph("1. Reconstruction with pretrained RAE", H2))
@@ -350,9 +497,267 @@ def build_pdf(out: Path, figs: dict, recon: dict, det: dict) -> None:
             "the placement is off by a pixel or two.", CAP))
         S.append(Spacer(1, 8))
 
-    # ------------------------------------------------------ 2. detection
+    # --------------------------------------------- 2. trained decoders
     S.append(PageBreak())
-    S.append(Paragraph("2. Few-shot pineapple detection", H2))
+    S.append(Paragraph("2. Training a decoder on our data: pretrained ViT against "
+                       "CNN from scratch", H2))
+    S.append(Paragraph(
+        "<b>The change from §1.</b> The encoder is the same frozen DINOv2-B and "
+        "the latent is the same 32×32×768 grid; the only thing that moves is the "
+        "decoder. It is now trained on our pineapple frames, and it emits "
+        "<b>four</b> channels instead of three — R, G, B and depth. Critically, "
+        "<b>the input is the colour image alone</b>. The encoder never sees a "
+        "depth map, so depth has to be recovered from whatever the frozen "
+        "features already carry about scene geometry. A ridge probe on those "
+        "same frozen features reaches R² 0.70 for depth, which is what made this "
+        "worth attempting.", BODY))
+    S.append(Paragraph(
+        "<b>Why four decoders.</b> The interesting question is whether RAE's "
+        "pretrained decoder is worth keeping once we have in-domain data. "
+        "Answering it needs both families, because swapping the architecture and "
+        "the initialisation at the same time would confound \"convolutions suit "
+        "this texture\" with \"ImageNet pretraining transfers\". So there are two "
+        "families of two:", BODY))
+    arms = [
+        "<b>Conv, from scratch.</b> A pixel-shuffle upsampler with residual "
+        "blocks, no pretraining of any kind, sized to be trainable on a few "
+        "thousand images.",
+        "<b>Conv + deep bottleneck.</b> The same decoder with its bottleneck "
+        "deepened from 2 residual blocks to 6. Those blocks sit at the 32×32 "
+        "token grid, <i>before</i> any upsampling, so this buys reasoning across "
+        "patches at full latent width — where a from-scratch decoder is weakest — "
+        "for 19 M extra parameters and no change to the upsampling path.",
+        "<b>ViT-XL, last 6 blocks.</b> RAE's released decoder with its output "
+        "head widened from 3 to 4 channels, but only its final 6 transformer "
+        "blocks of 28 (plus the head) allowed to move. The cheap option: 90 M "
+        "trainable parameters instead of 417 M.",
+        "<b>ViT-XL, full fine-tune.</b> The same model with everything trainable.",
+    ]
+    for i, s in enumerate(arms, 1):
+        S.append(Paragraph(f"{i}. {s}", ParagraphStyle(
+            "arm", BODY, leftIndent=10, spaceAfter=3)))
+    S.append(Paragraph(
+        "The two pairs ask a matched question. Within the CNN family: does more "
+        "capacity at the bottleneck help? Within the ViT family: how much of the "
+        "pretrained decoder has to move for the transfer to pay off?", BODY))
+    S.append(Paragraph(
+        "<b>What is held constant.</b> Everything else. All four arms run RAE's own "
+        "stage-1 recipe: 20 000 steps, cosine learning rate with warmup, latent "
+        "noising at τ=0.8, an L1 + perceptual objective with a PatchGAN "
+        "discriminator that switches on at the halfway mark, and an EMA of the "
+        "decoder weights. The reported model is the EMA. Depth is supervised with "
+        "an L1 term plus a gradient term, so edges in the depth map are penalised "
+        "for being in the wrong place rather than only for being the wrong "
+        "height.", BODY))
+
+    R = stage1["runs"]
+    ARMS = [("conv-scratch", "Conv, from scratch"),
+            ("conv-bottleneck", "Conv + deep bottleneck"),
+            ("vit-freeze", "ViT-XL, last 6 blocks"),
+            ("vit-finetuned", "ViT-XL, full fine-tune")]
+    S.append(Spacer(1, 6))
+    S.append(table(
+        [["", "Initialisation", "Total params", "Trainable", "Batch"]] +
+        [[label, "random" if R[k]["init"] == "random" else "RAE ViTXL_n08_i512",
+          f"{R[k]['params_m']:.1f} M", f"{R[k]['trainable_m']:.1f} M",
+          str(R[k]["batch"])] for k, label in ARMS],
+        [W * 0.28, W * 0.26, W * 0.16, W * 0.16, W * 0.12]))
+    S.append(Paragraph(
+        "All four at 20 000 steps. Batch size is not a free choice — it is what "
+        "fits in 24 GB at 512 px for each decoder. Freezing does not shrink the "
+        "batch, because the frozen blocks still run a forward pass; it only "
+        "removes their gradients and optimiser state.", CAP))
+
+    S.append(Paragraph("2.1 Results", H2))
+    S.append(Paragraph(
+        "<b>Colour.</b> Directly comparable to §1: same input, same output, same "
+        "test frames, same metric code.", BODY))
+    head = ["", "PSNR (dB) ↑", "SSIM ↑", "LPIPS ↓", "KID ↓", "rFID ↓"]
+
+    def metric_row(name, d):
+        return [name, f"{d['psnr']:.2f} ± {d['psnr_sem']:.2f}", f"{d['ssim']:.3f}",
+                f"{d['lpips_alex']:.3f}", f"{d['kid']:.4f}", f"{d['rfid']:.1f}"]
+
+    widths = [W * 0.30] + [W * 0.14] * 5
+    S.append(Spacer(1, 4))
+    S.append(table([head, metric_row("Pretrained RAE (§1) — untrained", recon["rgb"])] +
+                   [metric_row(label, R[k]["rgb"]) for k, label in ARMS],
+                   widths, highlight=[(5, 1), (5, 2), (5, 3)]))
+    S.append(Spacer(1, 10))
+    S.append(Paragraph(
+        "<b>Depth.</b> Read this table carefully. The baseline row <i>autoencodes</i> "
+        "depth — a depth map went in and a depth map came out. The four trained "
+        "rows <i>predict</i> depth having seen only colour. The numbers are on the "
+        "same scale but the task is not the same, and the trained arms have the "
+        "much harder one.", BODY))
+    S.append(Spacer(1, 4))
+    S.append(table([head,
+                    metric_row("Pretrained RAE — autoencoded", recon["depth"])] +
+                   [metric_row(label + " — predicted", R[k]["depth"])
+                    for k, label in ARMS],
+                   widths, highlight=[(5, 1), (5, 2)]))
+    S.append(Paragraph(
+        f"Both tables: {stage1['n']}-frame test split, EMA weights, bf16. rFID at "
+        "this N is bias-dominated and is only comparable down a column of this "
+        "report.", CAP))
+
+    S.append(Spacer(1, 10))
+    S.append(Paragraph(
+        "<b>Full fine-tuning wins, and the emphasis is on <i>full</i>.</b> The "
+        "fully fine-tuned ViT is best on every per-image metric of both outputs: "
+        "18.38 dB on colour against 16.59 for the untrained baseline, and LPIPS "
+        "0.163 against 0.217. The gain decomposes cleanly. Training on pineapple "
+        "at all is worth about <b>+0.55 dB</b> — that is the from-scratch CNN, "
+        "with no pretraining whatsoever and 22 M parameters, already beating a "
+        "417 M parameter ImageNet decoder. Starting from RAE's weights and letting "
+        "everything move is worth a further <b>+1.24 dB</b>. The two effects are "
+        "additive, and the pretrained initialisation contributes more than twice "
+        "what in-domain data alone does.", BODY))
+    S.append(Paragraph(
+        "<b>But the frozen trunk does not survive the adversarial phase.</b> "
+        "Training only the last 6 blocks and the head — 90 M parameters, twice "
+        "the larger CNN and four times the smaller — finishes at <b>16.58 dB</b> "
+        "on colour, against "
+        "16.59 for the untrained baseline. With standard errors near 0.11 on "
+        "both, 20 000 steps bought nothing measurable. The training curves show "
+        "that this is <i>not</i> a failure to learn, and the distinction matters. "
+        "At step 10 000, immediately before the discriminator switches on, this "
+        "arm stood at <b>17.02 dB</b> — ahead of both CNNs and second only to the "
+        "full fine-tune. It then crashed to 10.60 dB, some 3 dB deeper than any "
+        "other arm, and clawed back only to 15.83, giving up 1.19 dB against its "
+        "own peak where the other three gave up about 0.6.", BODY))
+    S.append(Paragraph(
+        "So 90 M trainable parameters are ample to fit a reconstruction "
+        "objective, but not to re-fit the model when an adversarial term starts "
+        "pushing on texture with 78% of the trunk pinned at ImageNet values. The "
+        "spare capacity that full fine-tuning appears not to need during the "
+        "reconstruction phase is exactly what the adversarial phase consumes. The "
+        "practical reading is narrow and useful: under this recipe partial "
+        "fine-tuning is not a cheap fraction of full fine-tuning, and anyone who "
+        "must freeze most of the decoder should weaken, delay or drop the "
+        "discriminator rather than run the schedule unchanged.", BODY))
+    S.append(Paragraph(
+        "<b>Depth is where freezing hurts most, and the reason is instructive.</b> "
+        "The frozen-trunk ViT is the worst arm on depth by a wide margin — LPIPS "
+        "0.322 and rFID 122.3, roughly triple every other trained arm — and it is "
+        "the only one that fails to beat the baseline's autoencoded 22.83 dB. The "
+        "cause is specific and visible: it <b>tiles</b>. A ViT decoder rebuilds "
+        "each 16 px patch semi-independently, and blending those patches into a "
+        "continuous surface is work the network has to learn. Measuring the mean "
+        "brightness step across patch boundaries against the mean step elsewhere "
+        "gives 1.05 for the ground truth and 1.02 for both CNNs, which have no "
+        "token stride to leave a mark at; the full fine-tune reaches 2.29 and the "
+        "frozen trunk <b>3.74</b>. §2.2 shows the crop. The seams cost little "
+        "PSNR — they are thin and low-amplitude — but LPIPS and Inception "
+        "features are acutely sensitive to periodic structure, which is why those "
+        "columns blow out while PSNR only slips. This is the exact failure mode "
+        "the convolutional decoder was included to avoid, and the measurement "
+        "confirms it: the frozen blocks are where cross-patch blending would have "
+        "to happen, and pinning them leaves the last six blocks unable to hide "
+        "the grid.", BODY))
+    S.append(Paragraph(
+        "<b>The deeper bottleneck is a small, consistent, cheap win.</b> Going "
+        "from 2 to 6 residual blocks at the token grid improves the CNN on every "
+        "per-image metric of both outputs — +0.18 dB and LPIPS 0.196 → 0.187 on "
+        "colour, +0.27 dB and 0.196 → 0.181 on depth — and improves its rFID on "
+        "both as well, which nothing else in this table manages. It costs 19 M "
+        "parameters and no change in batch size. The effect is modest but it "
+        "points the right way: capacity spent reasoning across patches at full "
+        "latent width, before any upsampling, is capacity well spent for a "
+        "decoder that has no pretraining to lean on.", BODY))
+    S.append(Paragraph(
+        "<b>Depth comes out of the colour latent essentially for free.</b> Three "
+        "of the four trained arms <i>beat</i> the baseline's depth number — 24.02, "
+        "23.62 and 23.35 dB against 22.83 — while solving the strictly harder "
+        "problem of never "
+        "seeing a depth map at all. SSIM is 0.88 against the baseline's 0.84. "
+        "One control is worth naming, because the figures make it obvious: the "
+        "baseline tints its depth output, having been handed a grey image and "
+        "being an ImageNet decoder that expects colour. Scoring every arm in "
+        "greyscale instead removes that penalty and lifts the baseline to "
+        "23.01 dB — still behind all three, so the result is not an "
+        "artefact of the colour cast. "
+        "This is the load-bearing result of the section: the geometry is already "
+        "in the frozen DINOv2 features, and a decoder head costing nothing extra "
+        "at the encoder can read it out. Stage 2 therefore inherits an unchanged "
+        "RGB latent and gets depth for free.", BODY))
+    S.append(Paragraph(
+        "<b>The distributional metrics disagree, and the four arms show why.</b> "
+        "KID and rFID are <i>worse</i> for every trained arm than for the untrained "
+        "baseline on colour — 42.6 to 54.6 against 40.6. The ordering inside that "
+        "range is the tell: the <b>best</b> rFID among the trained arms belongs to "
+        "the frozen-trunk ViT, whose weights moved least from ImageNet and whose "
+        "reconstructions are the worst, and the worst rFID belongs to the "
+        "from-scratch CNN, which had no ImageNet prior to depart from in the "
+        "first place. rFID here is ranking arms by how close they "
+        "stayed to the ImageNet decoder, not by how good their reconstructions "
+        "are. That is exactly what it should do — Inception features are an "
+        "ImageNet prior, and the adversarial phase is trained against roughly "
+        "four thousand images of a single crop — but it means the column cannot "
+        "be read as quality on this dataset. Rank by the per-image metrics. And on "
+        "depth the baseline had the answer in its input: it can copy sharp leaf "
+        "boundaries straight through, whereas the trained arms must invent "
+        "plausible geometry and do so smoothly. That is the same fact behind the "
+        "depth LPIPS column, where the baseline's 0.140 beats every trained arm — "
+        "a smooth depth map can be geometrically more accurate, which PSNR and "
+        "SSIM reward, while still looking less crisp, which LPIPS and KID "
+        "punish. The panels in §2.2 show exactly this. Which of the two you "
+        "prefer depends on the downstream use, and for feeding a detector we want "
+        "the geometry.", BODY))
+
+    S.append(Spacer(1, 6))
+    S.append(RLImage(str(figs["stage1_curves"]), width=W, height=W * 0.493))
+    S.append(Paragraph(
+        "Validation PSNR through training; solid is the stronger arm of each "
+        "family. All four climb until the adversarial loss switches on at step "
+        "10 000, drop for one validation interval, then recover — the expected "
+        "trade of pixel fidelity for texture. Depth generally climbs past its "
+        "pre-GAN peak while colour does not quite return to it. The frozen-trunk "
+        "ViT is the exception and the reason for the reading above: up to step "
+        "10 000 it is the second-best arm on colour, and everything that goes "
+        "wrong with it happens after the discriminator arrives. Test numbers in "
+        "the tables exceed the final points here "
+        "because they are measured on the EMA weights, which absorb less of the "
+        "adversarial jitter.", CAP))
+
+    S.append(PageBreak())
+    S.append(Paragraph("2.2 Side-by-side reconstructions", H2))
+    S.append(RLImage(str(figs["cmp_rgb"]), width=W, height=W * 0.565))
+    S.append(Paragraph(
+        "Colour, same three test frames as §1.1, per-panel PSNR beneath. Light "
+        "tint marks the weaker arm of each family. The baseline's ImageNet green "
+        "cast is the obvious artefact — it shifts green by +7.6 levels with red "
+        "and blue untouched, and oversaturates by 1.23× — and <i>every</i> trained "
+        "arm removes it, including the frozen trunk, whose saturation ratio is "
+        "1.01. Colour statistics are evidently the easy part to relearn: what the "
+        "frozen trunk gets wrong is elsewhere.", CAP))
+    S.append(Spacer(1, 8))
+    S.append(RLImage(str(figs["cmp_depth"]), width=W, height=W * 0.565))
+    S.append(Paragraph(
+        "Depth. The second column is the baseline <i>reproducing</i> a depth map it "
+        "was given; the remaining four are the trained decoders <i>predicting</i> "
+        "depth from the colour image alone. That three of them are competitive "
+        "with the second is the point. Two visible artefacts explain the metric "
+        "split above: the baseline tints a grey input, worth 0.18 dB against it, "
+        "and it keeps blade-level detail it was handed while the predicted maps "
+        "are smoother — right about where the surface is, vaguer about its "
+        "texture. The frozen-trunk column fails differently from the rest, in a "
+        "way the next figure makes plain.", CAP))
+    S.append(Spacer(1, 10))
+    S.append(RLImage(str(figs["seams"]), width=W, height=W * 0.308))
+    S.append(Paragraph(
+        "The same depth map, one 160 px crop enlarged. The ViT decoder rebuilds "
+        "each 16 px patch semi-independently, so its output can carry a seam at "
+        "the token stride; a convolutional upsampler has no such stride to leave "
+        "a mark at. The seam ratio beneath each panel is the mean brightness step "
+        "across patch boundaries divided by the mean step everywhere else, over "
+        "the whole test split — 1.00 means no seam. The frozen-trunk ViT tiles "
+        "visibly at <b>3.74</b>, the full fine-tune far less at 2.29, and both "
+        "CNNs are seam-free at 1.02 against ground truth's own 1.05.", CAP))
+
+    # ------------------------------------------------------ 3. detection
+    S.append(PageBreak())
+    S.append(Paragraph("3. Few-shot pineapple detection", H2))
     S.append(Paragraph(
         "<b>The question.</b> Annotating boxes is the expensive part of an "
         "agricultural pipeline. How many labelled images do we actually need if "
@@ -410,7 +815,7 @@ def build_pdf(out: Path, figs: dict, recon: dict, det: dict) -> None:
         "tuned on what they are scored against.", BODY))
 
     S.append(PageBreak())
-    S.append(Paragraph("2.1 Results", H2))
+    S.append(Paragraph("3.1 Results", H2))
     S.append(RLImage(str(figs["curves"]), width=W, height=W * 0.43))
     S.append(Paragraph(
         f"Mean of {det['seeds']} random support draws; shaded band is ±1 standard "
@@ -457,7 +862,7 @@ def build_pdf(out: Path, figs: dict, recon: dict, det: dict) -> None:
         "limit, which is why more support images do not fix it.", BODY))
 
     S.append(PageBreak())
-    S.append(Paragraph("2.2 Detection examples", H2))
+    S.append(Paragraph("3.2 Detection examples", H2))
     S.append(RLImage(str(figs["qualitative"]), width=W, height=W * 0.80))
     S.append(Paragraph(
         "Left: annotated boxes in white. Right: the score map for each modality "
@@ -480,6 +885,7 @@ def main() -> None:
     figdir.mkdir(parents=True, exist_ok=True)
     recon = json.loads(Path("reports/baseline_pretrained_rae.json").read_text())
     det = json.loads(Path("reports/fewshot_detection.json").read_text())
+    stage1 = json.loads(Path("reports/stage1_decoders.json").read_text())
 
     def need(path):
         return args.force or not path.exists()
@@ -492,6 +898,21 @@ def main() -> None:
             fig_reconstruction(kind, pth)
         figs[f"recon_{kind}"] = pth
         print(f"  {pth}{'' if need(pth) else '  (cached)'}")
+    for kind in ("rgb", "depth"):
+        pth = figdir / f"decoder_cmp_{kind}.png"
+        if need(pth):
+            fig_decoder_comparison(kind, pth)
+        figs[f"cmp_{kind}"] = pth
+        print(f"  {pth}{'' if need(pth) else '  (cached)'}")
+    pth = figdir / "stage1_curves.png"
+    fig_stage1_curves(pth)                  # cheap, always refresh
+    figs["stage1_curves"] = pth
+    print(f"  {pth}")
+    pth = figdir / "patch_seams.png"
+    if need(pth):
+        fig_patch_seams(pth)
+    figs["seams"] = pth
+    print(f"  {pth}")
     pth = figdir / "detection_curves.png"
     fig_detection_curves(det, pth)          # cheap, always refresh
     figs["curves"] = pth
@@ -504,7 +925,7 @@ def main() -> None:
         print(f"  {pth}  (cached)")
     figs["qualitative"] = pth
 
-    build_pdf(args.out, figs, recon, det)
+    build_pdf(args.out, figs, recon, det, stage1)
     print(f"\nwrote {args.out}  ({args.out.stat().st_size / 1e6:.2f} MB)")
 
 
