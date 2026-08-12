@@ -1,0 +1,74 @@
+# ViT-XL full fine-tune, re-run after the adaptive-GAN-weight fix.
+#
+# WHAT CHANGED: nothing in this file that matters -- only `out`. This is a
+# deliberate byte-for-byte re-run of configs/stage1_vit.yaml so the single
+# variable is the code fix in src/losses/stage1.py: the adaptive weight's
+# numerator is now the RGB reconstruction terms only, matching the channels the
+# critic actually scores. Previously it was `recon_total`, which folded in the
+# depth L1 and depth-gradient terms while `g_loss`'s gradient on the depth rows
+# of `last_layer` is exactly zero -- inflating the weight by a measured 1.4-4.5x
+# (mean ~2.3x) and making it fluctuate with the depth error (CV 0.33 -> 0.17).
+#
+# COMPARE AGAINST runs/stage1_vit (the same config, pre-fix):
+#   test  RGB   18.38 dB / SSIM 0.549 / LPIPS 0.163
+#   test  depth 24.02 dB / SSIM 0.883 / LPIPS 0.237
+#   val   depth dip at the GAN switch: 23.23 (step 10k) -> 21.53 (step 11k)
+#   val   RGB   peak 17.78 (step 10k), never recovered (17.10 final)
+#
+# WHAT TO LOOK FOR
+#   1. the step-11k depth dip should shrink; depth L1 should not spike to 0.066
+#   2. wandb train/adaptive_w: ~2x lower and visibly steadier after step 10k
+#   3. RGB PSNR should STILL fall after step 10k -- that is the control that the
+#      discriminator is still doing its job. If it stops falling, the GAN has
+#      gone too weak and disc_weight should go up.
+#   4. judge the RGB side on LPIPS, not PSNR: this fix makes the adversarial
+#      term ~2x weaker, so RGB PSNR rising while LPIPS worsens is a real
+#      possibility and would NOT be a win.
+#
+#   python scripts/train_stage1.py --config configs/stage1_vit_fix.yaml
+
+decoder: vit
+
+h5: data/pineapple_960x544.h5
+size: 512
+encoder_input: 448
+out_channels: 4
+workers: 8
+
+steps: 20000
+batch: 6                  # unchanged from stage1_vit.yaml -- do not retune, the
+                          # whole point is that only the loss code differs
+lr: 0.0002
+final_lr: 0.00002
+warmup_frac: 0.0625      # RAE: 1 of 16 epochs
+ema_decay: 0.9978
+noise_tau: 0.8
+clip_grad: 0.0
+
+# loss schedule (fractions of total steps; RAE's ratios 0, 6/16, 8/16)
+lpips_frac: 0.0
+disc_upd_frac: 0.375     # RAE: epoch 6 of 16
+disc_start_frac: 0.5     # RAE: epoch 8 of 16
+disc: patchgan
+disc_depth: false        # RGB-only critic, as before
+disc_weight: 0.75
+perceptual_weight: 1.0
+depth_weight: 1.0
+depth_grad_weight: 0.5
+
+rae_root: ../RAE
+pretrained: ../RAE/models/decoders/dinov2/wReg_base/ViTXL_n08_i512/model.pt
+
+out: runs/stage1_vit_fix
+
+log_interval: 50
+val_interval: 1000
+ckpt_interval: 2000
+fid_kid_interval: 5
+
+wandb:
+  enabled: true
+  project: FUNDATIONAL-RAE
+  entity: imagine-laboratory-conare
+  run_name: null
+  recon_samples: 2

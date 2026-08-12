@@ -21,6 +21,11 @@ Depth is trained from step 0 with L1 plus a gradient term, and is deliberately
 kept out of LPIPS and the GAN: both judge photographic realism, which is not a
 meaningful notion for a depth map, and the perceptual nets expect RGB
 statistics.
+
+Keeping depth out of the GAN means out of the *adaptive weight* too, not just
+out of the loss term -- see the note in `generator`. Getting that wrong is
+silent: it leaves the objective looking correct while roughly doubling the
+adversarial gradient that reaches the shared trunk.
 """
 
 from __future__ import annotations
@@ -95,6 +100,7 @@ class Stage1Loss(nn.Module):
         max_d_weight: float = 1e4,
         depth_weight: float = 1.0,
         depth_grad_weight: float = 0.5,
+        disc_depth: bool = False,
         disc_loss: str = "hinge",
         lpips_net: str = "vgg",
     ) -> None:
@@ -118,6 +124,11 @@ class Stage1Loss(nn.Module):
         self.max_d_weight = max_d_weight
         self.depth_weight = depth_weight
         self.depth_grad_weight = depth_grad_weight
+        # Joint RGB-D critic. The point is not depth realism on its own -- it is
+        # cross-modal *consistency*: an RGB edge with no depth discontinuity
+        # under it is a failure only a critic seeing both channels can name.
+        # The discriminator must have been built with in_ch=4.
+        self.disc_depth = disc_depth
         self.discriminator = discriminator
         self.d_loss_fn = hinge_d_loss if disc_loss == "hinge" else vanilla_d_loss
 
@@ -150,6 +161,19 @@ class Stage1Loss(nn.Module):
                 f"  ({self.disc_start / max(self.total_steps,1):.0%})"]
         return "\n".join(rows)
 
+    def critic_input(self, rgb_t: torch.Tensor, depth_t: torch.Tensor | None) -> torch.Tensor:
+        """Assemble what the critic scores, in [-1, 1].
+
+        One place decides the critic's channel count, because the same decision
+        also fixes which reconstruction terms belong in the adaptive weight.
+        """
+        x = rgb_t
+        if self.disc_depth:
+            if depth_t is None:
+                raise ValueError("disc_depth=True but no depth was supplied")
+            x = torch.cat([rgb_t, depth_t], dim=1)
+        return x * 2 - 1
+
     # ---------------------------------------------------------------- generator
 
     def generator(
@@ -179,7 +203,11 @@ class Stage1Loss(nn.Module):
             metrics["oob_frac"] = ((rgb_hat < 0) | (rgb_hat > 1)).float().mean().detach()
         else:
             lp = rec.new_zeros(())
-        recon_total = rec + self.perceptual_weight * lp
+        # Kept separate from recon_total: this is the numerator of the adaptive
+        # GAN weight below, and it must cover exactly the channels the
+        # discriminator scores. See the note there.
+        recon_rgb = rec + self.perceptual_weight * lp
+        recon_total = recon_rgb
 
         if depth is not None and out.shape[1] > 3:
             d_hat = out[:, 3:4]
@@ -191,12 +219,25 @@ class Stage1Loss(nn.Module):
             metrics["grad_depth"] = d_gr.detach()
 
         if ph.use_gan:
-            fake = rgb_hat * 2 - 1
+            has_depth = depth is not None and out.shape[1] > 3
+            fake = self.critic_input(rgb_hat, out[:, 3:4] if has_depth else None)
             if disc_aug is not None:
                 fake = disc_aug.aug(fake)
             logits_fake, _ = self.discriminator(fake, None)
             g_loss = vanilla_g_loss(logits_fake)
-            w = calculate_adaptive_weight(recon_total, g_loss, last_layer, self.max_d_weight)
+            # Numerator must cover exactly the channels the critic scores.
+            numerator = recon_total if self.disc_depth else recon_rgb
+            # The adaptive rule balances the two gradients at the output layer,
+            # so both sides must refer to the same channels -- that is what
+            # `numerator` above enforces. With an RGB-only critic, `g_loss`'s
+            # gradient on the depth rows of `last_layer` is exactly zero, so
+            # feeding the depth-inclusive `recon_total` inflates the numerator
+            # by ~2x on this data (measured 1.4-4.5x across batches, varying
+            # with the current depth error) and applies a correspondingly
+            # over-strong and noisy adversarial gradient to the whole shared
+            # trunk. RAE cannot hit this: it has no depth channel, so its recon
+            # loss *is* the RGB loss.
+            w = calculate_adaptive_weight(numerator, g_loss, last_layer, self.max_d_weight)
             total = recon_total + self.disc_weight * w * g_loss
             metrics.update(g_loss=g_loss.detach(), adaptive_w=w)
         else:
@@ -209,14 +250,21 @@ class Stage1Loss(nn.Module):
     # ------------------------------------------------------------ discriminator
 
     def discriminator_step(
-        self, rgb_hat: torch.Tensor, rgb: torch.Tensor, disc_aug=None
+        self, out: torch.Tensor, rgb: torch.Tensor, depth: torch.Tensor | None = None,
+        disc_aug=None
     ) -> tuple[torch.Tensor, dict]:
-        """`rgb_hat` must already be detached; both inputs in [0, 1]."""
-        fake = (rgb_hat * 2 - 1).clamp(-1, 1)
+        """`out` is the detached decoder output; all inputs in [0, 1].
+
+        Slices `out` to the critic's channel count here rather than at the call
+        site, so `generator` and this method cannot disagree about what the
+        critic sees.
+        """
+        has_depth = depth is not None and out.shape[1] > 3
+        fake = self.critic_input(out[:, :3], out[:, 3:4] if has_depth else None).clamp(-1, 1)
         # RAE quantises the fake to uint8 levels first, so the critic cannot win
         # on sub-quantisation artefacts that never survive saving an image.
         fake = torch.round((fake + 1.0) * 127.5) / 127.5 - 1.0
-        real = rgb * 2 - 1
+        real = self.critic_input(rgb, depth if has_depth else None)
         if disc_aug is not None:
             fake, real = disc_aug.aug(fake), disc_aug.aug(real)
         logits_fake, logits_real = self.discriminator(fake, real)
