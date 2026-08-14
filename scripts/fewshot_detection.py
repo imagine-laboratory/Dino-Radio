@@ -1,13 +1,14 @@
-"""Few-shot pineapple detection from frozen DINOv2 patches: RGB vs Depth vs both.
+"""Few-shot pineapple detection from frozen ViT patches: RGB vs Depth vs both.
 
 Pipeline
 --------
 1. Pick N annotated training frames as the *support set* (sampled from distinct
    capture blocks, so "N images" means N genuinely different viewpoints and not
    N near-duplicates of one).
-2. Encode every image with frozen DINOv2-B at 448 px -> a 32x32 grid of 768-d
-   patch descriptors. Depth maps go through the same encoder, replicated to
-   three channels.
+2. Encode every image with a frozen ViT encoder -- DINOv2-B at 448 px by
+   default, or AM-RADIO (`--encoder radio`) at 512 px -- to a 32x32 grid of
+   768-d patch descriptors either way. Depth maps go through the same encoder,
+   replicated to three channels.
 3. Use the support boxes as region proposals: patches near a box centre are
    positives, patches clear of every box are negatives. Average each group into
    one prototype.
@@ -31,6 +32,14 @@ Three feature modes are compared to isolate what depth contributes:
 Usage
 -----
     python scripts/fewshot_detection.py --h5 data/pineapple_960x544.h5
+    python scripts/fewshot_detection.py --h5 data/pineapple_960x544.h5 --encoder radio
+
+`--encoder radio` swaps the frozen trunk for NVIDIA AM-RADIO (radio_v2.5-b,
+ViT-B/16, same embed_dim as dinov2-with-registers-base), loaded from a local
+RADIO checkout via `--radio-root` the same way `src/models/rgbd_rae.py` does
+for stage 1. Its patch size is 16, not DINOv2's 14, so the default `--res`
+becomes 512 instead of 448 to keep the same 32x32 grid; `--cache` and `--out`
+default to encoder-specific paths so the two runs never clobber each other.
 """
 
 from __future__ import annotations
@@ -49,6 +58,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.data.pineapple import PineappleH5  # noqa: E402
 
 MODEL_ID = "facebook/dinov2-with-registers-base"
+RADIO_ROOT = Path("../RADIO")
+RADIO_VERSION = "/data/mgonzalez/.cache/radio/radio-v2.5-b_half.pth.tar"
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 MODES = ("rgb", "depth", "rgb+depth")
@@ -59,20 +70,70 @@ MODES = ("rgb", "depth", "rgb+depth")
 # --------------------------------------------------------------------------- #
 
 
-@torch.no_grad()
-def extract(ds, rows, res, batch, device):
-    """-> rgb_feat, depth_feat (N, G, G, C) float16, boxes list, grid."""
-    from transformers import AutoModel
+def _load_encoder(encoder, device, encoder_id, radio_root, radio_version, radio_adaptor=None):
+    """-> (model, patch_size, apply_fn). apply_fn(x_01) -> (B, N, C) tokens.
 
-    model = AutoModel.from_pretrained(MODEL_ID).to(device).eval()
-    # match RAE: the released decoders were trained on affine-free tokens
-    model.layernorm.elementwise_affine = False
-    model.layernorm.weight = None
-    model.layernorm.bias = None
-    patch = model.config.patch_size
+    Same two backbones as `src/models/rgbd_rae.py`, same reasoning: DINOv2
+    needs manual ImageNet normalisation and register/CLS token slicing; RADIO
+    does its own normalisation (OpenAI CLIP stats) and already strips
+    summary/register tokens from what it returns.
+
+    `radio_adaptor` (--encoder radio only) swaps the raw backbone features for
+    one of RADIO's distilled adaptor heads -- e.g. 'sam', which radio_v2.5-b
+    was trained against as one of four teachers. Confirmed by direct
+    inspection of the checkpoint: the adaptor's spatial features live on the
+    exact same token grid as the backbone (1024 tokens at 512px, same as
+    plain radio), just a different (1280-d, vs 768-d) channel space -- no
+    upsampling to reconcile, unlike some of RADIO's other adaptors.
+    """
+    if encoder == "dinov2":
+        from transformers import AutoModel
+
+        model = AutoModel.from_pretrained(encoder_id).to(device).eval()
+        # match RAE: the released decoders were trained on affine-free tokens
+        model.layernorm.elementwise_affine = False
+        model.layernorm.weight = None
+        model.layernorm.bias = None
+        patch = model.config.patch_size
+        n_skip = 1 + getattr(model.config, "num_register_tokens", 0)
+        mean, std = MEAN.to(device), STD.to(device)
+
+        def apply_fn(x_01):
+            x = (x_01 - mean) / std
+            return model(pixel_values=x).last_hidden_state[:, n_skip:]
+
+    elif encoder == "radio":
+        import sys
+
+        radio_root = Path(radio_root)
+        if str(radio_root) not in sys.path:
+            sys.path.insert(0, str(radio_root))
+        from hubconf import radio_model
+
+        adaptor_names = [radio_adaptor] if radio_adaptor else None
+        model = radio_model(version=radio_version,
+                            adaptor_names=adaptor_names).to(device).eval().float()
+        patch = model.patch_size
+
+        def apply_fn(x_01):
+            out = model(x_01, feature_fmt="NLC")
+            return out[radio_adaptor].features if radio_adaptor else out.features
+
+    else:
+        raise ValueError(f"unknown encoder {encoder!r}")
+
+    return model, patch, apply_fn
+
+
+@torch.no_grad()
+def extract(ds, rows, res, batch, device, encoder="dinov2", encoder_id=MODEL_ID,
+            radio_root=RADIO_ROOT, radio_version=RADIO_VERSION, radio_adaptor=None):
+    """-> rgb_feat, depth_feat (N, G, G, C) float16, boxes list, grid."""
+    model, patch, apply_fn = _load_encoder(encoder, device, encoder_id, radio_root,
+                                           radio_version, radio_adaptor)
+    if res % patch:
+        raise ValueError(f"res {res} is not divisible by patch size {patch}")
     grid = res // patch
-    n_skip = 1 + getattr(model.config, "num_register_tokens", 0)
-    mean, std = MEAN.to(device), STD.to(device)
 
     out = {"rgb": [], "depth": []}
     boxes = []
@@ -85,9 +146,9 @@ def extract(ds, rows, res, batch, device):
             if x.shape[1] == 1:
                 x = x.repeat(1, 3, 1, 1)
             x = F.interpolate(x, res, mode="bicubic", align_corners=False)
-            x = ((x + 1) / 2 - mean) / std
+            x = (x + 1) / 2
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
-                tok = model(pixel_values=x).last_hidden_state[:, n_skip:]
+                tok = apply_fn(x)
             b, n, c = tok.shape
             out[key].append(tok.reshape(b, grid, grid, c).float().cpu().half())
         print(f"  {min(start + batch, len(rows))}/{len(rows)}", end="\r", flush=True)
@@ -150,6 +211,40 @@ def peaks(score, min_dist, threshold, max_n=64):
     return np.array([[(x + 0.5) / g, (y + 0.5) / g] for y, x in kept], np.float32)
 
 
+def peaks_with_suppressed(score, min_dist, threshold, max_n=64):
+    """Like `peaks`, but also returns the candidates NMS discarded for being
+    too close to an already-kept, higher-scoring peak.
+
+    Those suppressed candidates are exactly where a genuine second nearby
+    object would end up if one were sitting there -- the `min_dist` radius
+    is what causes two adjacent objects to collapse into one detection at a
+    coarse grid, and this is the entry point for a second, finer-grained
+    pass that checks whether a suppressed candidate is real (see
+    `fewshot_detection_refine.py`).
+    """
+    g = score.shape[0]
+    pad = np.pad(score, 1, constant_values=-1e9)
+    neigh = np.stack([pad[dy:dy + g, dx:dx + g] for dy in range(3) for dx in range(3)])
+    cand = (score >= neigh.max(0)) & (score >= threshold)
+    ys, xs = np.nonzero(cand)
+    if len(ys) == 0:
+        return np.zeros((0, 2), np.float32), np.zeros((0, 2), np.float32)
+    kept, suppressed = [], []
+    for i in np.argsort(-score[ys, xs]):
+        y, x = int(ys[i]), int(xs[i])
+        if all((y - ky) ** 2 + (x - kx) ** 2 >= min_dist**2 for ky, kx in kept):
+            kept.append((y, x))
+        else:
+            suppressed.append((y, x))
+        if len(kept) >= max_n:
+            break
+
+    def to_xy(pts):
+        return np.array([[(x + 0.5) / g, (y + 0.5) / g] for y, x in pts], np.float32)
+
+    return to_xy(kept), to_xy(suppressed)
+
+
 def match(pred, boxes):
     """A prediction counts when it lands inside a ground-truth box."""
     if len(boxes) == 0:
@@ -205,13 +300,39 @@ def pick_threshold(scores, boxes_list, min_dist):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--h5", type=Path, default=Path("data/pineapple_960x544.h5"))
-    ap.add_argument("--res", type=int, default=448)
+    ap.add_argument("--encoder", choices=("dinov2", "radio"), default="dinov2",
+                     help="frozen backbone providing the patch descriptors; "
+                          "'radio' is NVIDIA AM-RADIO instead of DINOv2")
+    ap.add_argument("--encoder-id", default=MODEL_ID, help="HF model id, --encoder dinov2 only")
+    ap.add_argument("--radio-root", type=Path, default=RADIO_ROOT,
+                     help="local NVlabs/RADIO checkout, --encoder radio only")
+    ap.add_argument("--radio-version", default=RADIO_VERSION,
+                     help="RADIO checkpoint name or local path, --encoder radio only")
+    ap.add_argument("--radio-adaptor", default=None,
+                     help="RADIO adaptor name (e.g. 'sam') to use instead of raw backbone "
+                          "features, --encoder radio only. Changes the descriptor's channel "
+                          "count, not the token grid, but changes the encoder's identity, so "
+                          "pass --cache/--out explicitly to avoid colliding with a plain-radio "
+                          "run's files")
+    ap.add_argument("--res", type=int, default=None,
+                     help="default 448 for dinov2 (patch 14), 512 for radio (patch 16) "
+                          "-- both give a 32x32 grid")
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--shots", type=int, nargs="+", default=[1, 2, 4, 10, 20])
     ap.add_argument("--seeds", type=int, default=5)
-    ap.add_argument("--cache", type=Path, default=Path("data/cache/fewshot_448.pt"))
-    ap.add_argument("--out", type=Path, default=Path("reports/fewshot_detection.json"))
+    ap.add_argument("--cache", type=Path, default=None,
+                     help="default data/cache/fewshot_<res>[_radio].pt")
+    ap.add_argument("--out", type=Path, default=None,
+                     help="default reports/fewshot_detection[_radio].json")
     args = ap.parse_args()
+
+    if args.res is None:
+        args.res = 512 if args.encoder == "radio" else 448
+    suffix = "_radio" if args.encoder == "radio" else ""
+    if args.cache is None:
+        args.cache = Path(f"data/cache/fewshot_{args.res}{suffix}.pt")
+    if args.out is None:
+        args.out = Path(f"reports/fewshot_detection{suffix}.json")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tr = PineappleH5(args.h5, "train", size=544, augment=False, render_box_targets=False)
@@ -229,10 +350,13 @@ def main() -> None:
         rtr, dtr, btr, rva, dva, bva, grid = (b["rtr"], b["dtr"], b["btr"],
                                               b["rva"], b["dva"], b["bva"], b["grid"])
     else:
-        print("extracting DINOv2 features (train: rgb + depth)")
-        rtr, dtr, btr, grid = extract(tr, tr_rows, args.res, args.batch, device)
-        print("\nextracting DINOv2 features (val: rgb + depth)")
-        rva, dva, bva, _ = extract(va, va_rows, args.res, args.batch, device)
+        enc_kw = dict(encoder=args.encoder, encoder_id=args.encoder_id,
+                      radio_root=args.radio_root, radio_version=args.radio_version,
+                      radio_adaptor=args.radio_adaptor)
+        print(f"extracting {args.encoder} features (train: rgb + depth)")
+        rtr, dtr, btr, grid = extract(tr, tr_rows, args.res, args.batch, device, **enc_kw)
+        print(f"\nextracting {args.encoder} features (val: rgb + depth)")
+        rva, dva, bva, _ = extract(va, va_rows, args.res, args.batch, device, **enc_kw)
         args.cache.parent.mkdir(parents=True, exist_ok=True)
         torch.save({"rtr": rtr, "dtr": dtr, "btr": btr, "rva": rva, "dva": dva,
                     "bva": bva, "grid": grid}, args.cache)
