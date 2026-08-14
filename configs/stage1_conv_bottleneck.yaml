@@ -28,6 +28,8 @@ clip_grad: 0.0
 lpips_frac: 0.0
 disc_upd_frac: 0.375     # RAE: epoch 6 of 16
 disc_start_frac: 0.5     # RAE: epoch 8 of 16
+disc_ramp_frac: 0.125    # G-adversarial weight ramps 0->full over 2.5k steps
+                          # instead of switching on instantly (see stage1.py docstring)
 disc: patchgan
 disc_weight: 0.75
 perceptual_weight: 1.0
