@@ -50,3 +50,4 @@ __pycache__/
 .idea/
 .DS_Store
 /.claude/
+/papers_of_interest/

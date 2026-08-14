@@ -17,6 +17,16 @@ thing entirely, so the boundaries here are **fractions of total training** with
 defaults equal to RAE's ratios (0.0, 6/16 = 0.375, 8/16 = 0.5). Same schedule,
 correct scaling. Pass absolute steps to override.
 
+RAE's phase 3 switches on at full `disc_weight` the instant `disc_start` is
+crossed. On a low-diversity dataset (pineapple aerial frames are close to a
+single texture) the adaptive weight has little to normalise against, so that
+switch lands closer to a step function than a soft transition and visibly
+knocks recon metrics (see stage1_vit_fix.yaml's logged val dip at the step-10k
+switch). `disc_ramp_frac` linearly ramps the G-adversarial contribution from
+~0 to full weight over the given fraction of total steps after `disc_start`,
+the same fix used in Hybrid_Latent_Space_AE/losses/gan.py's `ramp_epochs`.
+Default 0.0 reproduces RAE's original instant switch.
+
 Depth is trained from step 0 with L1 plus a gradient term, and is deliberately
 kept out of LPIPS and the GAN: both judge photographic realism, which is not a
 meaningful notion for a depth map, and the perceptual nets expect RGB
@@ -73,12 +83,16 @@ def gradient_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
 class Phase:
     use_lpips: bool
     train_disc: bool
-    use_gan: bool
+    gan_ramp: float  # 0.0 = inactive; ramps 0 -> 1 over disc_ramp_frac, then holds at 1
+
+    @property
+    def use_gan(self) -> bool:
+        return self.gan_ramp > 0.0
 
     @property
     def name(self) -> str:
         if self.use_gan:
-            return "3:L1+LPIPS+GAN"
+            return f"3:L1+LPIPS+GAN(ramp={self.gan_ramp:.2f})"
         if self.train_disc:
             return "2:L1+LPIPS,D-warmup"
         return "1:L1+LPIPS" if self.use_lpips else "0:L1"
@@ -92,9 +106,11 @@ class Stage1Loss(nn.Module):
         lpips_frac: float = 0.0,
         disc_upd_frac: float = 6 / 16,
         disc_start_frac: float = 8 / 16,
+        disc_ramp_frac: float = 0.0,
         lpips_start_step: int | None = None,
         disc_upd_step: int | None = None,
         disc_start_step: int | None = None,
+        disc_ramp_step: int | None = None,
         perceptual_weight: float = 1.0,
         disc_weight: float = 0.75,
         max_d_weight: float = 1e4,
@@ -112,6 +128,10 @@ class Stage1Loss(nn.Module):
                          else int(disc_upd_frac * total_steps))
         self.disc_start = (disc_start_step if disc_start_step is not None
                            else int(disc_start_frac * total_steps))
+        # max(1, ...): a 1-step ramp reproduces RAE's original instant switch
+        # exactly (default disc_ramp_frac=0.0) without a div-by-zero.
+        self.disc_ramp_steps = max(1, disc_ramp_step if disc_ramp_step is not None
+                                    else int(disc_ramp_frac * total_steps))
         if self.disc_upd > self.disc_start:
             raise ValueError(
                 f"discriminator updates must begin no later than the adversarial "
@@ -142,15 +162,19 @@ class Stage1Loss(nn.Module):
         self.lpips.requires_grad_(False)
 
     def phase(self, step: int) -> Phase:
+        gan_active = (self.discriminator is not None and step >= self.disc_start
+                      and self.disc_weight > 0)
+        # Linear ramp 1/R, 2/R, ..., 1 over the first disc_ramp_steps active steps.
+        ramp = min(1.0, (step - self.disc_start + 1) / self.disc_ramp_steps) if gan_active else 0.0
         return Phase(
             use_lpips=step >= self.lpips_start and self.perceptual_weight > 0,
             train_disc=(self.discriminator is not None and step >= self.disc_upd
                         and self.disc_weight > 0),
-            use_gan=(self.discriminator is not None and step >= self.disc_start
-                     and self.disc_weight > 0),
+            gan_ramp=ramp,
         )
 
     def schedule_table(self) -> str:
+        ramp_end = self.disc_start + self.disc_ramp_steps
         rows = [f"  total steps        {self.total_steps}",
                 f"  L1                 from step 0",
                 f"  + LPIPS            from step {self.lpips_start}"
@@ -158,7 +182,9 @@ class Stage1Loss(nn.Module):
                 f"  + D updates        from step {self.disc_upd}"
                 f"  ({self.disc_upd / max(self.total_steps,1):.0%})",
                 f"  + adversarial G    from step {self.disc_start}"
-                f"  ({self.disc_start / max(self.total_steps,1):.0%})"]
+                f"  ({self.disc_start / max(self.total_steps,1):.0%})",
+                f"    ramping to full weight over {self.disc_ramp_steps} steps"
+                f", full by step {ramp_end} ({ramp_end / max(self.total_steps,1):.0%})"]
         return "\n".join(rows)
 
     def critic_input(self, rgb_t: torch.Tensor, depth_t: torch.Tensor | None) -> torch.Tensor:
@@ -238,8 +264,8 @@ class Stage1Loss(nn.Module):
             # trunk. RAE cannot hit this: it has no depth channel, so its recon
             # loss *is* the RGB loss.
             w = calculate_adaptive_weight(numerator, g_loss, last_layer, self.max_d_weight)
-            total = recon_total + self.disc_weight * w * g_loss
-            metrics.update(g_loss=g_loss.detach(), adaptive_w=w)
+            total = recon_total + self.disc_weight * ph.gan_ramp * w * g_loss
+            metrics.update(g_loss=g_loss.detach(), adaptive_w=w, gan_ramp=ph.gan_ramp)
         else:
             total = recon_total
 

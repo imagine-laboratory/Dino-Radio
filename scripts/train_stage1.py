@@ -1,4 +1,4 @@
-"""Stage-1 training: frozen DINOv2 -> decoder -> RGB + depth.
+"""Stage-1 training: frozen ViT encoder -> decoder -> RGB + depth.
 
 Follows RAE's stage-1 recipe (`RAE/src/train_stage1.py`): phased loss schedule,
 adaptive GAN weight at the output layer, EMA of the decoder, cosine LR with
@@ -13,6 +13,12 @@ Two decoders share the recipe so the comparison is clean:
 Running both matters. Swapping architecture *and* fine-tuning at once would
 confound "convolutional beats ViT" with "trained on pineapples beats ImageNet";
 the vit arm is the control that separates them.
+
+The frozen encoder is a separate axis from the decoder, toggled with
+`--encoder {dinov2,radio}` (see `src/models/rgbd_rae.py`). `dinov2` is the
+default and everything above was tuned against it; `radio` swaps in NVIDIA
+AM-RADIO (loaded from a local checkout via `--radio-root`) as the trunk the
+decoder inverts instead, same decoder recipe unchanged.
 
 Usage
 -----
@@ -175,10 +181,26 @@ def main() -> None:
     ap.add_argument("--noise-tau", type=float, default=0.8)
     ap.add_argument("--clip-grad", type=float, default=0.0)
     ap.add_argument("--workers", type=int, default=8)
+    # frozen encoder
+    ap.add_argument("--encoder", choices=("dinov2", "radio"), default="dinov2",
+                     help="frozen backbone providing the latent the decoder inverts; "
+                          "'radio' is NVIDIA AM-RADIO instead of DINOv2")
+    ap.add_argument("--encoder-id", default="facebook/dinov2-with-registers-base",
+                     help="HF model id, --encoder dinov2 only")
+    ap.add_argument("--radio-root", type=Path, default=Path("../RADIO"),
+                     help="local NVlabs/RADIO checkout, --encoder radio only "
+                          "(imported as source, same convention as --rae-root)")
+    ap.add_argument("--radio-version", default="radio_v2.5-b",
+                     help="RADIO checkpoint name from radio.common.RESOURCE_MAP, "
+                          "--encoder radio only")
     # loss schedule (fractions of total steps; defaults are RAE's 0, 6/16, 8/16)
     ap.add_argument("--lpips-frac", type=float, default=0.0)
     ap.add_argument("--disc-upd-frac", type=float, default=6 / 16)
     ap.add_argument("--disc-start-frac", type=float, default=8 / 16)
+    ap.add_argument("--disc-ramp-frac", type=float, default=0.0,
+                     help="fraction of total steps over which the G-adversarial "
+                          "weight ramps 0->1 after disc-start-frac; 0.0 reproduces "
+                          "RAE's original instant switch")
     ap.add_argument("--disc", choices=("patchgan", "dino", "none"), default="patchgan")
     ap.add_argument("--disc-depth", action="store_true", default=False,
                      help="joint RGB+depth critic (4-channel input) instead of RGB only; "
@@ -254,6 +276,10 @@ def main() -> None:
 
     model = RGBDRae(
         decoder_kind=args.decoder,
+        encoder_kind=args.encoder,
+        encoder_id=args.encoder_id,
+        radio_root=args.radio_root,
+        radio_version=args.radio_version,
         encoder_input_size=args.encoder_input,
         out_channels=args.out_channels,
         noise_tau=args.noise_tau,
@@ -263,7 +289,8 @@ def main() -> None:
         mid_blocks=args.mid_blocks,
     ).to(device)
     n_train = sum(p.numel() for p in model.decoder.parameters() if p.requires_grad)
-    print(f"decoder: {args.decoder}, {n_train/1e6:.1f}M trainable params, "
+    print(f"encoder: {args.encoder}, decoder: {args.decoder}, "
+          f"{n_train/1e6:.1f}M trainable params, "
           f"latent {model.latent_dim}x{model.grid}x{model.grid}")
 
     disc, disc_aug = (None, None)
@@ -289,6 +316,7 @@ def main() -> None:
         lpips_frac=args.lpips_frac,
         disc_upd_frac=args.disc_upd_frac,
         disc_start_frac=args.disc_start_frac,
+        disc_ramp_frac=args.disc_ramp_frac,
         perceptual_weight=args.perceptual_weight,
         disc_weight=args.disc_weight,
         depth_weight=args.depth_weight,

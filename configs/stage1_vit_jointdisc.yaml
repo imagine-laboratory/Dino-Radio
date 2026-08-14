@@ -55,6 +55,8 @@ clip_grad: 0.0
 lpips_frac: 0.0
 disc_upd_frac: 0.375     # RAE: epoch 6 of 16
 disc_start_frac: 0.5     # RAE: epoch 8 of 16
+disc_ramp_frac: 0.125    # G-adversarial weight ramps 0->full over 2.5k steps
+                          # instead of switching on instantly (see stage1.py docstring)
 disc: patchgan           # required: the `dino` critic has a fixed 3-channel stem
 disc_depth: true         # <-- the one substantive change vs stage1_vit_fix.yaml
 disc_weight: 0.75
@@ -65,7 +67,7 @@ depth_grad_weight: 0.5
 rae_root: ../RAE
 pretrained: ../RAE/models/decoders/dinov2/wReg_base/ViTXL_n08_i512/model.pt
 
-out: runs/stage1_vit_jointdisc
+out: runs/stage1_vit_jointdisc_2
 
 log_interval: 50
 val_interval: 1000

@@ -41,7 +41,7 @@ from src.data.pineapple import PineappleH5  # noqa: E402
 from src.models.rgbd_rae import RGBDRae  # noqa: E402
 
 
-def build_from_run(run: Path, rae_root: Path, device: str) -> tuple[RGBDRae, dict]:
+def build_from_run(run: Path, rae_root: Path, radio_root: Path, device: str) -> tuple[RGBDRae, dict]:
     """Rebuild the model described by `run/args.json`, weights left uninitialised.
 
     `pretrained_path` is deliberately not passed: the checkpoint we are about to
@@ -57,6 +57,11 @@ def build_from_run(run: Path, rae_root: Path, device: str) -> tuple[RGBDRae, dic
 
     model = RGBDRae(
         decoder_kind=a["decoder"],
+        # older runs predate --encoder and only ever used dinov2
+        encoder_kind=a.get("encoder", "dinov2"),
+        encoder_id=a.get("encoder_id", "facebook/dinov2-with-registers-base"),
+        radio_root=radio_root,
+        radio_version=a.get("radio_version", "radio_v2.5-b"),
         encoder_input_size=int(a["encoder_input"]),
         out_channels=int(a["out_channels"]),
         noise_tau=float(a["noise_tau"]),
@@ -79,19 +84,20 @@ def main() -> None:
     ap.add_argument("--weights", default="ema", choices=("ema", "decoder"),
                     help="EMA is the reported model, matching RAE's own protocol")
     ap.add_argument("--rae-root", type=Path, default=Path("../RAE"))
+    ap.add_argument("--radio-root", type=Path, default=Path("../RADIO"))
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
 
-    model, cfg = build_from_run(args.run, args.rae_root, args.device)
+    model, cfg = build_from_run(args.run, args.rae_root, args.radio_root, args.device)
     ck = torch.load(args.run / args.ckpt, map_location="cpu", weights_only=False)
     missing, unexpected = model.decoder.load_state_dict(ck[args.weights], strict=False)
     if missing or unexpected:
         raise SystemExit(f"state_dict mismatch: {len(missing)} missing, "
                          f"{len(unexpected)} unexpected -- refusing to score a "
                          "partially loaded decoder")
-    print(f"{args.run.name}: decoder={cfg['decoder']} weights={args.weights} "
-          f"step={ck['step']}")
+    print(f"{args.run.name}: encoder={cfg.get('encoder', 'dinov2')} "
+          f"decoder={cfg['decoder']} weights={args.weights} step={ck['step']}")
 
     ds = PineappleH5(args.h5, args.split, size=int(cfg["size"]), augment=False,
                      render_box_targets=False)
