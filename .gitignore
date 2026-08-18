@@ -51,3 +51,5 @@ __pycache__/
 .DS_Store
 /.claude/
 /papers_of_interest/
+/paper/
+texput.log

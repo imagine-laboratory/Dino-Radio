@@ -193,6 +193,49 @@ def patch_labels(boxes, grid, core=0.35, margin=1.15):
     return lab
 
 
+def area_to_core(area_pct: float) -> float:
+    """Box-area percentage -> the `core` radius producing it.
+
+    `patch_labels` tests |px - cx| <= core * w, a multiple of the FULL box
+    side, so the positive region spans 2*core of the width and (2*core)^2 of
+    the area. Area is the interpretable quantity, so the ladder is specified
+    in area and converted here.
+    """
+    return float(np.sqrt(area_pct / 100.0) / 2.0)
+
+
+def prototype(flat, ls):
+    """unit(mean positive) - unit(mean background). None if either side is empty.
+
+    Both means are normalised before subtracting so the margin does not depend
+    on how many patches happened to fall in each group.
+    """
+    pos, neg = flat[ls == 1], flat[ls == 0]
+    if len(pos) < 2 or len(neg) < 2:
+        return None
+    pp = pos.mean(0) / (np.linalg.norm(pos.mean(0)) + 1e-9)
+    pn = neg.mean(0) / (np.linalg.norm(neg.mean(0)) + 1e-9)
+    return pp - pn
+
+
+def pyramid_prototype(flat, label_list):
+    """Mean of the unit-normalised prototypes from several positive radii.
+
+    One prototype per radius, each L2-normalised before averaging so a radius
+    cannot dominate through its norm alone. Averaging prototypes is equivalent
+    to averaging the score maps they produce (the score is linear in the
+    prototype), so this costs one dot product per radius and nothing else.
+
+    The point is not accuracy -- it is that a fixed ladder removes the need to
+    select a radius on the evaluation set. Returns None if every radius was
+    degenerate; skips individually degenerate ones.
+    """
+    ps = [p for ls in label_list if (p := prototype(flat, ls)) is not None]
+    if not ps:
+        return None
+    return np.mean([p / (np.linalg.norm(p) + 1e-9) for p in ps], axis=0)
+
+
 def peaks(score, min_dist, threshold, max_n=64):
     g = score.shape[0]
     pad = np.pad(score, 1, constant_values=-1e9)
