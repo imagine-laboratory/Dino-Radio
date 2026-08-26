@@ -1,9 +1,11 @@
 # Two gitignore gotchas this file works around:
 #   1. '#' only starts a comment at the START of a line -- a trailing comment
 #      becomes part of the pattern, so every comment here is on its own line.
-#   2. A pattern without a leading '/' matches at ANY depth, so a bare `data/`
-#      would also ignore `src/data/`. Everything meant to be repo-root-only is
-#      anchored with a leading slash.
+#   2. A pattern without a leading '/' matches at ANY depth. Everything meant
+#      to be repo-root-only is anchored with a leading slash.
+
+# Machine-specific paths. Copy paths.example.yaml (which IS tracked) to this.
+/paths.local.yaml
 
 # Environments -- recreated from environment.yml / requirements.txt
 .venv/
@@ -11,23 +13,31 @@ venv/
 env/
 .conda/
 
-# Data. The HDF5 is 9.6 GB and is rebuilt from the source zips in ~3 min:
-#   python scripts/build_h5.py --out data/pineapple_960x544.h5
-#   python scripts/make_splits.py --h5 data/pineapple_960x544.h5
-/data/
-
-# Derived artefacts, all regenerable.
-#   exports/   ImageFolder exports + RAE reconstructions
-#   reports/   montages, baseline metrics, probe figures
-#   runs/      stage-1 training outputs
-#   artifacts/, models/   RAE checkpoints from `hf download`
-/exports/
-/reports/
-/runs/
+# Datasets and derived artefacts, all regenerable.
+#
+# Gotcha 3: a trailing '/' matches DIRECTORIES ONLY, and git treats a symlink
+# as a file. data/, exports/ and runs/ may be symlinks onto external storage,
+# so they need patterns without the trailing slash.
+/data
+/exports
+/runs
+/cache
 /artifacts/
 /models/
 /wandb/
-/slurm/
+
+# Results. The per-seed CSVs are the exception: they are small, and they are
+# what lets anyone rebuild every figure and table without a GPU or a dataset.
+/reports/*
+!/reports/per_seed_csv/
+/reports/per_seed_csv/*
+!/reports/per_seed_csv/all_per_seed.csv
+!/reports/per_seed_csv/ours_per_seed.csv
+!/reports/per_seed_csv/baselines_per_seed.csv
+
+# Working copy of everything the WACV restructure removed. Delete once the
+# reproduction has been verified on a second machine.
+/.archive/
 
 # Checkpoints and large binaries
 *.pt
@@ -45,11 +55,19 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 
+# LaTeX build products
+*.aux
+*.log
+*.out
+*.synctex.gz
+
 # Editors / OS
 .vscode/
 .idea/
 .DS_Store
 /.claude/
 /papers_of_interest/
+
+# The manuscript itself is kept out of the code release; drop this line to
+# include it.
 /paper/
-texput.log

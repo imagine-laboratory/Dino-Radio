@@ -1,0 +1,33 @@
+# Our detector on the pineapple test split -- the paper's main result.
+#
+#   python experiments/run_ours.py --config configs/pineapple/ours.yaml
+#
+# Any key here is also a command-line flag, and the flag wins, so a single
+# condition can be varied without copying the file:
+#
+#   python experiments/run_ours.py --config configs/pineapple/ours.yaml \
+#       --prototype cosine --out reports/ablation_cosine.json
+
+h5: ${data_dir}/pineapple_960x544.h5
+cache_dir: ${cache_dir}/pineapple_test
+query_split: test          # test is held out; val was used while developing
+encoders: [dinov2, radio]
+shots: [1, 2, 4, 10, 20, 40]
+seeds: 5                   # the same five draws every baseline sees
+areas: [25, 50, 100]       # the prototype's area ladder, as percentages
+iou_threshold: 0.5
+
+# The method, as ablated in the experiments section.
+prototype: whitened        # whitened (Fisher) direction, not plain cosine
+shrinkage: auto            # ratio rule alpha = D / (D + n_rows)
+otsu_classes: auto         # class count fitted on the support set
+
+# Keep the strict support-IoU geometry cutoff, then recover a rejected region
+# when its score prominence exceeds the 15th percentile of support objects.
+quality_threshold_scale: 1.0
+salience_recall_quantile: 0.15
+
+radio_root: ${radio_root}
+radio_version: ${radio_checkpoint}
+cache_batch: 16
+out: reports/fewshot_multiseed_otsu_test.json

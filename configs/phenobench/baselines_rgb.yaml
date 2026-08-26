@@ -1,0 +1,38 @@
+# PhenoBench RGB baselines. Crop is the target class; weeds are background.
+# Support draws are capped at 20 shots because train holds only 21 field plots,
+# and val is the query split because PhenoBench withholds its test labels.
+#   python scripts/fewshot_sota.py --config configs/phenobench_sota_rgb.yaml
+
+h5: data/phenobench_544.h5
+class_name: crop
+query_split: val
+image_size: 544
+shots: [1, 2, 4, 10, 20]
+seeds: 5
+iou_threshold: 0.5
+methods: [pet_dino, geco2]
+
+export_dir: reports/phenobench_sota_rgb/export
+manifest: reports/phenobench_sota_rgb/paired_episodes.json
+out: reports/phenobench_sota_rgb/results.json
+
+pet_dino:
+  python: ${pet_dino_python}
+  root: ${pet_dino_root}
+  config: ${pet_dino_config}
+  checkpoint: ${pet_dino_checkpoint}
+  bert: ${pet_dino_bert}
+  device: cuda:0
+  score_threshold: 0.3
+  work_dir: reports/phenobench_sota_rgb/pet_dino
+  out: reports/phenobench_sota_rgb/pet_dino.json
+
+geco2:
+  python: ${geco2_python}
+  root: ${geco2_root}
+  checkpoint: ${geco2_checkpoint}
+  device: cuda:0
+  relative_threshold: 0.33
+  nms_iou: 0.5
+  work_dir: reports/phenobench_sota_rgb/geco2
+  out: reports/phenobench_sota_rgb/geco2.json

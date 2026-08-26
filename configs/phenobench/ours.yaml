@@ -1,0 +1,27 @@
+# Our detector on PhenoBench, crop as the target class.
+#
+#   python experiments/run_ours.py --config configs/phenobench/ours.yaml
+#
+# Shots stop at 20 because the train split holds only 21 field plots, and val
+# is the query split because PhenoBench withholds its test annotations.
+
+h5: ${data_dir}/phenobench_544.h5
+cache_dir: ${cache_dir}/phenobench
+query_split: val
+encoders: [dinov2, radio]
+shots: [1, 2, 4, 10, 20]
+seeds: 5
+areas: [25, 50, 100]
+iou_threshold: 0.5
+
+prototype: whitened
+shrinkage: auto
+otsu_classes: auto
+
+quality_threshold_scale: 1.0
+salience_recall_quantile: 0.15
+
+radio_root: ${radio_root}
+radio_version: ${radio_checkpoint}
+cache_batch: 16
+out: reports/phenobench_otsu.json
