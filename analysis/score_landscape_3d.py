@@ -46,6 +46,11 @@ from odfund.detector.decode import region_boxes
 from odfund.detector.geometry import match, match_iou, peaks
 from odfund.detector.metrics import pick_region_threshold, pick_threshold, support_min_dist
 from odfund.detector.prototypes import area_to_core, patch_labels, prototype, pyramid_prototype, whitened_pyramid_prototype
+# These scripts import their siblings in analysis/, which is a plain
+# directory rather than an installed package, so the repository root has
+# to be importable when the file is run directly.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from analysis._feature_cache import ensure_cache
 
 RADIO_ROOT = Path("/home/tico/Desktop/research/RADIO-Det/RADIO")
