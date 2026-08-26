@@ -2,9 +2,17 @@
 # and tables. The two external baselines do NOT run here -- each needs its own
 # checkout and interpreter; see docs/baselines.md.
 #
+#   cd <repo root>
 #   conda env create -f environment.yml
 #   conda activate odfund
-#   pip install -e .
+#
+# Run it from the repository root: the final pip entry is the relative path
+# `.`, which conda resolves against the current directory, not against this
+# file.
+#
+# That is the whole setup: the last pip entry installs this repository into the
+# environment in editable mode, so `import odfund` works from anywhere and the
+# entry points under experiments/ and analysis/ run without a PYTHONPATH.
 #
 # CUDA. The torch wheels below are pinned to cu128, the runtime this was
 # developed and measured against. On a machine with a different driver, change
@@ -14,6 +22,9 @@
 #
 # CPU-only is enough to rebuild every figure and table from the committed
 # per-seed CSVs; drop the two +cu128 suffixes and the extra-index-url for that.
+#
+# conda is the only supported environment manager for this repository. There is
+# no requirements.txt and no virtualenv path.
 name: odfund
 channels:
   - conda-forge
@@ -43,3 +54,10 @@ dependencies:
       # figures and tables
       - matplotlib==3.11.1
       - scikit-learn==1.9.0       # only for the Ledoit-Wolf cross-check
+
+      # tests
+      - pytest==8.4.2
+
+      # this repository, editable. Keep last: it is a local path, and conda
+      # runs these in order.
+      - -e .

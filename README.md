@@ -14,9 +14,8 @@ support set.
 
 ```bash
 git clone https://github.com/ManfredGonzalez/OD-Fund-D.git && cd OD-Fund-D
-conda env create -f environment.yml
+conda env create -f environment.yml   # also installs this repo, editable
 conda activate odfund
-pip install -e .
 
 cp paths.example.yaml paths.local.yaml   # then edit it
 python -m odfund.paths                   # check what resolved, and from where
