@@ -349,17 +349,12 @@ def shuffle_table(out: Path, encoders=("dinov2", "radio"),
     text = "\n".join([
         "\\begin{table}[t]", "  \\centering", "  \\scriptsize",
         "  \\setlength{\\tabcolsep}{2pt}",
-        "  \\caption{\\textbf{Shuffled-depth control} on the pineapple test split, "
-        "RGB\\,+\\,D. Each query keeps its own RGB features and receives depth "
-        "features from a different capture block, so the dimensionality and the "
-        "depth feature distribution are unchanged and only spatial correspondence "
-        "is destroyed. $\\Delta$ is signed so that positive always favours aligned "
-        "depth (aligned $-$ shuffled for F1, shuffled $-$ aligned for MAE); "
-        "\\emph{mean} averages it over all six support sizes, including the two "
-        "not shown, and \\emph{wins} counts those at which aligned depth is ahead. "
-        "Counting error separates the two conditions at every support size for "
-        "both backbones, while detection quality does not: on DINOv2-B the "
-        "shuffled field scores marginally higher at $K{=}10$ and $K{=}40$.}",
+        "  \\caption{\\textbf{Shuffled-depth control}, RGB\\,+\\,D, pineapple test. "
+        "Each query keeps its RGB features but takes depth from another capture "
+        "block, destroying only spatial correspondence. $\\Delta$ is signed so "
+        "positive favours aligned depth (aligned $-$ shuffled for F1, shuffled "
+        "$-$ aligned for MAE). \\emph{mean} and \\emph{wins} span all six support "
+        "sizes, including $K{=}2$ and $10$, not shown.}",
         "  \\label{tab:shuffle}",
         "  \\begin{tabular}{ll" + "c" * len(shots) + "cc}", "    \\toprule",
         "    Encoder & Depth & "
