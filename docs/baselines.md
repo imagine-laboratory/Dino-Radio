@@ -16,8 +16,8 @@ a model (see `odfund/episodes.py`).
 Create one environment per baseline, following each project's own instructions:
 
 ```bash
-git clone https://github.com/dk-liang/PET.git      /path/to/PET_DINO
-git clone https://github.com/jerpelhan/GeCo.git    /path/to/GECO2
+git clone https://github.com/fuweifuvtoo/PET_DINO.git  /path/to/PET_DINO
+git clone https://github.com/jerpelhan/GECO2.git       /path/to/GECO2
 conda create -n pet-dino python=3.9 && ...   # per that repo's README
 conda create -n geco2    python=3.10 && ...  # per that repo's README
 ```
