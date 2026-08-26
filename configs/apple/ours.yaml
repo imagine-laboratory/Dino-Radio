@@ -1,0 +1,27 @@
+# Our detector on AmodalAppleSize (cropped content), five seeds.
+#
+#   python experiments/run_ours_apple.py --config configs/apple/ours.yaml
+#
+# The dataset ships a sensor depth channel that is noisy and 24.5% invalid; the
+# paper reports predicted depth instead.  Rebuild it with
+# odfund/data/builders/replace_depth.py and point `h5` at the _da3 file.
+
+h5: ${data_dir}/AmodalAppleSize_RGB-D/amodal_apple_content_544.h5
+cache_dir: ${cache_dir}/apple_content
+encoders: [dinov2, radio]
+shots: [1, 2, 4, 10, 20, 40]
+seeds: 5
+areas: [25, 50, 100]
+iou_threshold: 0.5
+
+prototype: whitened
+shrinkage: auto
+otsu_classes: auto
+
+quality_threshold_scale: 1.0
+salience_recall_quantile: 0.15
+
+radio_root: ${radio_root}
+radio_version: ${radio_checkpoint}
+cache_batch: 16
+out: reports/amodal_apple_cropped_5seed/ours_otsu.json

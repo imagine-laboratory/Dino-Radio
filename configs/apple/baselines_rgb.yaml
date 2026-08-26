@@ -1,0 +1,35 @@
+dataset: AmodalAppleSize_RGB-D cropped content
+class_name: apple
+modality: rgb
+h5: ${data_dir}/amodal_apple_content_544.h5
+query_split: test
+image_size: 544
+shots: [1, 2, 4, 10, 20, 40]
+seeds: 5
+iou_threshold: 0.5
+methods: [geco2, pet_dino]
+
+export_dir: reports/amodal_apple_cropped_5seed/sota/rgb/export
+manifest: reports/amodal_apple_cropped_5seed/sota/rgb/paired_episodes.json
+out: reports/amodal_apple_cropped_5seed/sota/rgb/results.json
+
+pet_dino:
+  python: ${pet_dino_python}
+  root: ${pet_dino_root}
+  config: ${pet_dino_config}
+  checkpoint: ${pet_dino_checkpoint}
+  bert: ${pet_dino_bert}
+  device: cuda:0
+  score_threshold: 0.3
+  work_dir: reports/amodal_apple_cropped_5seed/sota/rgb/pet_dino
+  out: reports/amodal_apple_cropped_5seed/sota/rgb/pet_dino.json
+
+geco2:
+  python: ${geco2_python}
+  root: ${geco2_root}
+  checkpoint: ${geco2_checkpoint}
+  device: cuda:0
+  relative_threshold: 0.33
+  nms_iou: 0.5
+  work_dir: reports/amodal_apple_cropped_5seed/sota/rgb/geco2
+  out: reports/amodal_apple_cropped_5seed/sota/rgb/geco2.json

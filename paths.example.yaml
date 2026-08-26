@@ -1,0 +1,36 @@
+# Copy to paths.local.yaml and edit. paths.local.yaml is git-ignored, so one
+# checkout can serve several machines. Any entry can also be overridden by its
+# environment variable -- run `python -m odfund.paths` to see every key, its
+# current value, and where that value came from.
+#
+# Only the keys you actually need must be set:
+#   * our detector needs data_dir and cache_dir, plus radio_* for AM-RADIO;
+#   * the baselines additionally need their own checkout and interpreter;
+#   * da3_* is needed only to regenerate predicted depth.
+
+# --- datasets and derived artefacts ---------------------------------------
+data_dir: /path/to/datasets          # holds the packed *.h5 files
+cache_dir: /path/to/feature_cache    # patch-token caches; large, regenerable
+runs_dir: ./runs
+reports_dir: ./reports
+
+# --- AM-RADIO (frozen backbone) -------------------------------------------
+# A source checkout, because the model is loaded through its hubconf, and a
+# checkpoint. See docs/backbones.md.
+radio_root: /path/to/RADIO
+radio_checkpoint: /path/to/radio-v2.5-b_half.pth.tar
+
+# --- baselines (each in its own interpreter; see docs/baselines.md) --------
+pet_dino_python: /path/to/envs/pet-dino/bin/python
+pet_dino_root: /path/to/PET_DINO
+pet_dino_config: /path/to/PET_DINO/configs/pet_dino/pet_dino_swin-t_8xb4_12e_obj365.py
+pet_dino_checkpoint: /path/to/PET_DINO/pretrained/pet_dino_swin-t_8xb4_12e_obj365.pth
+pet_dino_bert: /path/to/PET_DINO/pretrained/bert-base-uncased
+
+geco2_python: /path/to/envs/geco2/bin/python
+geco2_root: /path/to/GECO2
+geco2_checkpoint: /path/to/GECO2/CNTQG_multitrain_ca44.pth
+
+# --- Depth Anything 3 (only to regenerate predicted depth) ----------------
+da3_python: /path/to/envs/da3/bin/python
+da3_model: depth-anything/DA3MONO-LARGE
