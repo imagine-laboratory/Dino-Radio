@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analysis.score_landscape_3d import (
     C_GT, C_PRED, INK, INK2, PAIR, SURFACE, score_val,
 )
+from odfund import paths
 from odfund.detector.decode import fit_otsu_instance_prior, otsu_instance_boxes, select_otsu_classes
 from odfund.detector.geometry import match, match_iou
 from odfund.detector.metrics import pick_threshold
@@ -66,8 +67,8 @@ def add_box(ax, box, colour, size=544, linewidth=1.5, zorder=6):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--h5", type=Path,
-                    default=Path("data/pineapple_960x544.h5"))
+    ap.add_argument("--h5", type=paths.dataset,
+                    default=paths.dataset("pineapple_960x544.h5"))
     ap.add_argument("--query-split", default="val")
     ap.add_argument("--positive-support-only", action="store_true",
                     help="match caches built from annotated non-empty supports")

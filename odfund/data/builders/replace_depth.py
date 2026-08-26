@@ -9,7 +9,7 @@ differs.
 
 Run with the `da3` environment's interpreter:
 
-    /home/tico/anaconda3/envs/da3/bin/python scripts/rebuild_depth_da3.py \
+    $DA3_PYTHON -m odfund.data.builders.replace_depth \
         --src  /path/amodal_apple_content_544.h5 \
         --dst  /path/amodal_apple_content_544_da3.h5
 """

@@ -11,6 +11,11 @@
 # --- datasets and derived artefacts ---------------------------------------
 data_dir: /path/to/datasets          # holds the packed *.h5 files
 cache_dir: /path/to/feature_cache    # patch-token caches; large, regenerable
+
+# Where Hugging Face keeps downloaded weights (DINOv2 is fetched from the hub).
+# Leave blank for the HF default, ~/.cache/huggingface. Set it on a cluster
+# where $HOME is small or is not shared between nodes.
+hf_home: /path/to/hf-cache
 runs_dir: ./runs
 reports_dir: ./reports
 

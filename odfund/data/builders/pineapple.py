@@ -38,12 +38,14 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import h5py
+from odfund import paths
 import numpy as np
 from PIL import Image
 
-RGB_ZIP = "/media/tico/BACKUP-DIDI/pineapple/FULL_VERTICAL_PINEAPPLE.zip"
-DEPTH_ZIP = "/media/tico/BACKUP-DIDI/pineapple/FULL_UNIFIED_DEPTH_BASE_V2.zip"
-LABELS_CSV = "/media/tico/BACKUP-DIDI/pineapple/labels_contents.csv"
+# Defaults sit under paths.data_dir; override with the matching CLI flag.
+RGB_ZIP = str(paths.path("data_dir") / "pineapple" / "FULL_VERTICAL_PINEAPPLE.zip")
+DEPTH_ZIP = str(paths.path("data_dir") / "pineapple" / "FULL_UNIFIED_DEPTH_BASE_V2.zip")
+LABELS_CSV = str(paths.path("data_dir") / "pineapple" / "labels_contents.csv")
 
 RGB_PREFIX = "FULL_UNIFIED/"
 DEPTH_PREFIX = "FULL_UNIFIED_DEPTH_BASE_V2/"

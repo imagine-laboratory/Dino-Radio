@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import h5py
+from odfund import paths
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -199,7 +200,7 @@ def run_encoder(cache: Path, args: argparse.Namespace) -> dict:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path)
-    parser.add_argument("--h5", type=Path, required=False)
+    parser.add_argument("--h5", type=paths.dataset, required=False)
     parser.add_argument("--cache-dir", type=Path, required=False)
     parser.add_argument("--encoders", nargs="+", choices=sorted(ENCODERS),
                         default=["dinov2", "radio"])
@@ -227,9 +228,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "on support IoU F1")
     parser.add_argument("--encoder-id", default="facebook/dinov2-with-registers-base")
     parser.add_argument("--radio-root", type=Path,
-                        default=Path("/home/tico/Desktop/research/RADIO-Det/RADIO"))
+                        default=paths.path("radio_root"))
     parser.add_argument("--radio-version",
-                        default="/home/tico/.cache/torch/hub/checkpoints/radio-v2.5-b_half.pth.tar")
+                        default=paths.get("radio_checkpoint"))
     parser.add_argument("--cache-batch", type=int, default=None)
     parser.add_argument("--out", type=Path, required=False)
     config_parser = argparse.ArgumentParser(add_help=False)

@@ -8,16 +8,19 @@ from __future__ import annotations
 from pathlib import Path
 import torch
 import torch.nn.functional as F
+from odfund import paths
 from odfund.data.h5 import PineappleH5
 
 
 MODEL_ID = "facebook/dinov2-with-registers-base"
 
 
-RADIO_ROOT = Path("../RADIO")
+# Resolved from paths so a checkout location is configured once. Empty when
+# unset; _load_encoder raises with an actionable message if RADIO is asked for.
+RADIO_ROOT = paths.path("radio_root")
 
 
-RADIO_VERSION = "/data/mgonzalez/.cache/radio/radio-v2.5-b_half.pth.tar"
+RADIO_VERSION = paths.get("radio_checkpoint")
 
 
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
@@ -48,6 +51,9 @@ def _load_encoder(encoder, device, encoder_id, radio_root, radio_version, radio_
     if encoder == "dinov2":
         from transformers import AutoModel
 
+        # Redirect the download cache before the first fetch, for clusters
+        # where $HOME is small or not shared between nodes.
+        paths.apply_hf_home()
         model = AutoModel.from_pretrained(encoder_id).to(device).eval()
         # match RAE: the released decoders were trained on affine-free tokens
         model.layernorm.elementwise_affine = False
@@ -64,7 +70,10 @@ def _load_encoder(encoder, device, encoder_id, radio_root, radio_version, radio_
     elif encoder == "radio":
         import sys
 
-        radio_root = Path(radio_root)
+        radio_root = Path(radio_root) if str(radio_root or "") \
+            else paths.require("radio_root")
+        if not radio_version:
+            radio_version = str(paths.require("radio_checkpoint"))
         if str(radio_root) not in sys.path:
             sys.path.insert(0, str(radio_root))
         from hubconf import radio_model

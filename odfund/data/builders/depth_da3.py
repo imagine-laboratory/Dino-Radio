@@ -5,7 +5,7 @@ depth channel, so we predict one per image and cache it as a 16-bit PNG next to
 the dataset.  Run this with the `da3` environment's interpreter, which is the
 only one that has the model installed:
 
-    /home/tico/anaconda3/envs/da3/bin/python scripts/phenobench_depth.py
+    $DA3_PYTHON -m odfund.data.builders.depth_da3
 
 Existing outputs are skipped, so the command resumes after an interruption.
 """
@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+from odfund import paths
 import numpy as np
 from PIL import Image
 
@@ -24,7 +25,7 @@ from PIL import Image
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path,
-                        default=Path("/media/tico/BACKUP-DIDI1/PhenoBench"))
+                        default=paths.path("data_dir") / "PhenoBench")
     parser.add_argument("--splits", nargs="+", default=["train", "val"])
     parser.add_argument("--model", default="depth-anything/DA3MONO-LARGE")
     parser.add_argument("--out-name", default="depth_da3")

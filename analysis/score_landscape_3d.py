@@ -42,6 +42,7 @@ from mpl_toolkits.mplot3d import proj3d
 import numpy as np
 import torch
 
+from odfund import paths
 from odfund.detector.decode import region_boxes
 from odfund.detector.geometry import match, match_iou, peaks
 from odfund.detector.metrics import pick_region_threshold, pick_threshold, support_min_dist
@@ -53,12 +54,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from analysis._feature_cache import ensure_cache
 
-RADIO_ROOT = Path("/home/tico/Desktop/research/RADIO-Det/RADIO")
+RADIO_ROOT = paths.path("radio_root")
 PAIR = [
     ("dino_v2", "RADIO DINOv2 head", "radio", "dino_v2",
-     "data/cache/fewshot_512_radio_dinov2.pt", 512),
+     "fewshot_512_radio_dinov2.pt", 512),
     ("dinov2_real", "DINOv2-B real encoder", "dinov2", None,
-     "data/cache/fewshot_448.pt", 448),
+     "fewshot_448.pt", 448),
 ]
 INK, INK2, SURFACE = "#0b0b0b", "#52514e", "#fcfcfb"
 # footprint colours: cyan reads as "given", lime as "predicted", and
@@ -209,7 +210,7 @@ def score_val_regions(cache: Path, h5_path, mode, shot, seed,
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--h5", type=Path, default=Path("data/pineapple_960x544.h5"))
+    ap.add_argument("--h5", type=paths.dataset, default=paths.dataset("pineapple_960x544.h5"))
     ap.add_argument("--mode", default="rgb+depth")
     ap.add_argument("--decoder", choices=["fixed", "regions"], default="fixed",
                     help="fixed support-size boxes or the V2 watershed regions")

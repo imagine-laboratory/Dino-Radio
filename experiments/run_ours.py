@@ -29,6 +29,7 @@ import h5py
 import numpy as np
 import torch
 
+from odfund import paths
 from odfund.detector.decode import fit_otsu_instance_prior, prior_record, select_otsu_classes
 from odfund.detector.metrics import evaluate_otsu_instances, support_min_dist
 from odfund.detector.prototypes import area_to_core, patch_labels, pyramid_prototype, whitened_pyramid_prototype
@@ -158,8 +159,8 @@ def run_encoder(cache: Path, shots, seeds, h5_path: Path, *,
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=None)
-    parser.add_argument("--h5", type=Path,
-                        default=Path("data/pineapple_960x544.h5"))
+    parser.add_argument("--h5", type=paths.dataset,
+                        default=paths.dataset("pineapple_960x544.h5"))
     parser.add_argument("--encoders", nargs="+", default=["dinov2", "radio"],
                         choices=sorted(ENCODERS))
     parser.add_argument("--shots", type=int, nargs="+",

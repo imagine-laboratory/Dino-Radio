@@ -32,6 +32,7 @@ from matplotlib.lines import Line2D
 import numpy as np
 import torch
 
+from odfund import paths
 from odfund.detector.decode import fit_otsu_instance_prior, otsu_instance_boxes, select_otsu_classes
 from odfund.detector.geometry import match, match_iou
 from odfund.detector.metrics import evaluate_otsu_instances, support_min_dist
@@ -47,8 +48,8 @@ from odfund.episodes import paired, summarise
 
 
 ENCODERS = {
-    "dinov2": ("DINOv2-B", Path("data/cache/fewshot_448.pt")),
-    "radio": ("AM-RADIO", Path("data/cache/fewshot_512_radio.pt")),
+    "dinov2": ("DINOv2-B", Path("fewshot_448.pt")),
+    "radio": ("AM-RADIO", Path("fewshot_512_radio.pt")),
 }
 METRICS = ("f1", "recall", "precision", "point_f1", "point_recall",
            "point_precision", "count_mae")
@@ -418,8 +419,8 @@ def make_qualitative(encoders, h5_path: Path, shot: int, seed: int, areas,
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--h5", type=Path,
-                        default=Path("data/pineapple_960x544.h5"))
+    parser.add_argument("--h5", type=paths.dataset,
+                        default=paths.dataset("pineapple_960x544.h5"))
     parser.add_argument("--main", type=Path,
                         default=Path("reports/fewshot_multiseed_otsu.json"))
     parser.add_argument("--encoders", nargs="+", choices=ENCODERS,
@@ -460,9 +461,10 @@ def main() -> None:
     QUERY_SPLIT = args.query_split
     PROTOTYPE_KIND = args.prototype
     OTSU_CLASSES = args.otsu_classes
-    if args.cache_dir is not None:
-        for name, (label, path) in ENCODERS.items():
-            ENCODERS[name] = (label, Path(args.cache_dir) / Path(path).name)
+    # --cache-dir wins; otherwise paths.cache_dir decides, so the bare file
+    # names in ENCODERS are never interpreted relative to the current directory.
+    for name, (label, path) in ENCODERS.items():
+        ENCODERS[name] = (label, paths.cache_file(path, args.cache_dir))
     print(f"pipeline: {PROTOTYPE_KIND} prototype, Otsu classes "
           f"{OTSU_CLASSES}, query split {QUERY_SPLIT}", flush=True)
     main_data = json.loads(args.main.read_text())

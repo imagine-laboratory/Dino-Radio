@@ -29,6 +29,10 @@ _DEFAULTS: dict[str, str] = {
     # Datasets and derived artefacts.
     "data_dir": str(REPO_ROOT / "data"),
     "cache_dir": str(REPO_ROOT / "cache"),
+    # Where Hugging Face puts downloaded weights (DINOv2). Leave blank to use
+    # the HF default (~/.cache/huggingface); set it on a cluster where $HOME is
+    # small or not shared between nodes.
+    "hf_home": "",
     "runs_dir": str(REPO_ROOT / "runs"),
     "reports_dir": str(REPO_ROOT / "reports"),
     # AM-RADIO: a source checkout (for hubconf) plus a checkpoint.
@@ -54,7 +58,8 @@ _DEFAULTS: dict[str, str] = {
 _ENV = {key: {"radio_root": "RADIO_ROOT",
               "radio_checkpoint": "RADIO_CHECKPOINT",
               "pet_dino_root": "PET_DINO_ROOT",
-              "geco2_root": "GECO2_ROOT"}.get(key, f"ODFUND_{key.upper()}")
+              "geco2_root": "GECO2_ROOT",
+              "hf_home": "HF_HOME"}.get(key, f"ODFUND_{key.upper()}")
         for key in _DEFAULTS}
 
 _cache: dict[str, str] | None = None
@@ -118,6 +123,39 @@ def describe() -> str:
             source = "UNSET"
         rows.append(f"  {key:20s} {get(key) or '-':60s} {source}")
     return "\n".join(rows)
+
+
+def dataset(name: str) -> Path:
+    """A packed dataset, resolved against ``data_dir``.
+
+    An absolute ``name`` is returned unchanged, so ``--h5 /elsewhere/x.h5``
+    always wins over the configured directory.
+    """
+    given = Path(name).expanduser()
+    return given if given.is_absolute() else path("data_dir") / given
+
+
+def cache_file(name: str, cache_dir: str | Path | None = None) -> Path:
+    """A feature-cache file, resolved against ``cache_dir``.
+
+    Caches are large and are regenerable, so they usually belong on scratch
+    rather than next to the code.  The file *names* are fixed, so pointing a
+    run at an existing cache directory reuses it rather than rebuilding.
+    """
+    root = Path(cache_dir).expanduser() if cache_dir else path("cache_dir")
+    return root / Path(name).name
+
+
+def apply_hf_home() -> None:
+    """Point Hugging Face downloads at ``hf_home`` when one is configured.
+
+    Called before the first ``from_pretrained``.  It only ever *sets* the
+    variable when the key is configured, so an ``HF_HOME`` already exported in
+    the shell keeps working untouched.
+    """
+    configured = get("hf_home")
+    if configured:
+        os.environ.setdefault("HF_HOME", str(Path(configured).expanduser()))
 
 
 def main() -> None:

@@ -23,6 +23,7 @@ import torch
 from matplotlib.colors import ListedColormap
 from scipy import ndimage
 
+from odfund import paths
 from odfund.detector.decode import _merge_fragment_regions, _otsu_atomic_regions, otsu_instance_boxes, select_otsu_classes
 from odfund.detector.metrics import support_min_dist
 from odfund.detector.otsu import foreground_threshold, multilevel_otsu_thresholds, otsu_threshold
@@ -87,10 +88,9 @@ def draw_boxes(ax, boxes, colour, size=544, linewidth=2.4):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--h5", type=Path, default=Path("data/pineapple_960x544.h5"))
+    ap.add_argument("--h5", type=paths.dataset, default=paths.dataset("pineapple_960x544.h5"))
     ap.add_argument("--cache", type=Path,
-                    default=Path("/media/tico/BACKUP-DIDI1/pineapple_feature_cache/"
-                                 "fewshot_448.pt"))
+                    default=paths.cache_file("fewshot_448.pt"))
     ap.add_argument("--mode", default="rgb+depth")
     ap.add_argument("--shot", type=int, default=40)
     ap.add_argument("--seed", type=int, default=0)

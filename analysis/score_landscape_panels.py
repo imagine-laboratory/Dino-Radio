@@ -25,6 +25,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import to_rgba
 
+from odfund import paths
 from odfund.detector.decode import otsu_instance_boxes, select_otsu_classes
 from odfund.detector.geometry import match_iou
 # These scripts import their siblings in analysis/, which is a plain
@@ -104,13 +105,11 @@ def field_panel(field, grid, boxes, gt, colour, elev, azim, zaspect,
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--h5", type=Path, default=Path("data/pineapple_960x544.h5"))
+    ap.add_argument("--h5", type=paths.dataset, default=paths.dataset("pineapple_960x544.h5"))
     ap.add_argument("--radio-cache", type=Path,
-                    default=Path("/media/tico/BACKUP-DIDI1/pineapple_feature_cache/"
-                                 "fewshot_512_radio_dinov2.pt"))
+                    default=paths.cache_file("fewshot_512_radio_dinov2.pt"))
     ap.add_argument("--dinov2-cache", type=Path,
-                    default=Path("/media/tico/BACKUP-DIDI1/pineapple_feature_cache/"
-                                 "fewshot_448.pt"))
+                    default=paths.cache_file("fewshot_448.pt"))
     ap.add_argument("--frames", nargs="+", type=int, default=[81, 6])
     ap.add_argument("--mode", default="rgb+depth")
     ap.add_argument("--shot", type=int, default=40)
