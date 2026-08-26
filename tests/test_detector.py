@@ -19,7 +19,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
+
+# Only the descriptor test needs torch. Skipping keeps the rest of the suite --
+# thresholding, prototypes, geometry, decoding -- runnable in a minimal
+# environment instead of aborting collection.
+torch = pytest.importorskip("torch", reason="torch not installed")
 
 from odfund.detector import (
     area_to_core,
