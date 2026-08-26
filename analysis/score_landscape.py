@@ -29,6 +29,11 @@ import numpy as np
 import torch
 from scipy import ndimage
 
+# These scripts import their siblings in analysis/, which is a plain
+# directory rather than an installed package, so the repository root has
+# to be importable when the file is run directly.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from analysis.score_landscape_3d import (
     C_GT, C_PRED, INK, INK2, PAIR, SURFACE, score_val,
 )
