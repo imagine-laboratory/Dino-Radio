@@ -43,6 +43,7 @@ from datetime import datetime
 from pathlib import Path
 
 import h5py
+from odfund import paths
 import numpy as np
 
 SPLITS = ("train", "val", "test")
@@ -199,7 +200,7 @@ def audit(split, pos, session, thumbs, rng) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--h5", type=Path, required=True)
-    ap.add_argument("--rgb-zip", default="/media/tico/BACKUP-DIDI/pineapple/FULL_VERTICAL_PINEAPPLE.zip")
+    ap.add_argument("--rgb-zip", default=str(paths.path("data_dir") / "pineapple" / "FULL_VERTICAL_PINEAPPLE.zip"))
     ap.add_argument("--val-frac", type=float, default=0.10)
     ap.add_argument("--test-frac", type=float, default=0.10)
     ap.add_argument("--block-size", type=int, default=60,
@@ -211,7 +212,7 @@ def main() -> None:
                     help="drop eval frames whose thumbnail matches a train frame this well "
                          "(catches cross-session revisits capture order cannot see)")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--report", type=Path, default=Path("data/split_report.json"))
+    ap.add_argument("--report", type=Path, default=paths.dataset("split_report.json"))
     args = ap.parse_args()
 
     fracs = {"train": 1 - args.val_frac - args.test_frac,

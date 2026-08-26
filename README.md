@@ -130,6 +130,45 @@ python analysis/spaces_tables.py --dataset all
 
 ---
 
+## Where things are stored
+
+Three locations are configurable, and none of them is baked into the code.
+Each is resolved as environment variable, then `paths.local.yaml`, then a
+repo-relative default:
+
+| what | key | environment variable | default |
+|------|-----|----------------------|---------|
+| packed datasets | `data_dir` | `ODFUND_DATA_DIR` | `<repo>/data` |
+| patch-token caches | `cache_dir` | `ODFUND_CACHE_DIR` | `<repo>/cache` |
+| downloaded weights (DINOv2) | `hf_home` | `HF_HOME` | HF default |
+| AM-RADIO checkout + checkpoint | `radio_root`, `radio_checkpoint` | `RADIO_ROOT`, `RADIO_CHECKPOINT` | unset |
+
+The **feature cache is the one worth placing deliberately**: it holds patch
+tokens for every image at every resolution, runs to tens of GB, is the slowest
+thing to produce and the cheapest to recreate, so it usually belongs on scratch
+rather than beside the code. Cache *file names* are fixed, so pointing a run at
+a directory that already holds them reuses that cache instead of rebuilding it.
+
+Every run also takes `--cache-dir` and `--h5`, which win over the configured
+values. A **relative** `--h5` is resolved inside `data_dir`, so
+`--h5 pineapple_960x544.h5` works from any directory; an absolute path is used
+as given.
+
+```bash
+# per-run override
+python experiments/run_ours.py --config configs/pineapple/ours.yaml \
+    --cache-dir /scratch/$USER/odfund-cache
+
+# or for a whole session
+export ODFUND_CACHE_DIR=/scratch/$USER/odfund-cache
+```
+
+Weights are never stored in this repository. DINOv2 is downloaded on first use
+into the HF cache; AM-RADIO's checkpoint and both baselines' checkpoints are
+fetched by you and pointed at through `paths.local.yaml`.
+
+---
+
 ## Running a single condition
 
 Any key in a config is also a command-line flag, and the flag wins, so a

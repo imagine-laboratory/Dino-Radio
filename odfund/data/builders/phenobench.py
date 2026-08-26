@@ -24,6 +24,7 @@ import argparse
 from pathlib import Path
 
 import h5py
+from odfund import paths
 import numpy as np
 from PIL import Image
 
@@ -61,7 +62,7 @@ def instance_boxes(instances: np.ndarray, semantics: np.ndarray,
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path,
-                        default=Path("/media/tico/BACKUP-DIDI1/PhenoBench"))
+                        default=paths.path("data_dir") / "PhenoBench")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--size", type=int, default=544)
     parser.add_argument("--depth-name", default="depth_da3")

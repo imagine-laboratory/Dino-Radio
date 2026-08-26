@@ -55,26 +55,27 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
+from odfund import paths
 from odfund.detector.prototypes import patch_labels
 
-RADIO_ROOT = Path("/home/tico/Desktop/research/RADIO-Det/RADIO")
+RADIO_ROOT = paths.path("radio_root")
 RADIO_VERSION = "radio_v2.5-b"
 C_POS, C_NEG = "#eb6834", "#7d8b99"
 INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e6e5e1", "#fcfcfb"
 
 # key, label, encoder, adaptor, cache, res
 SPACES = [
-    ("dinov2", "DINOv2-B", "dinov2", None, "data/cache/fewshot_448.pt", 448),
+    ("dinov2", "DINOv2-B", "dinov2", None, "fewshot_448.pt", 448),
     ("backbone", "RADIO backbone", "radio", None,
-     "data/cache/fewshot_512_radio.pt", 512),
+     "fewshot_512_radio.pt", 512),
     ("clip", "RADIO CLIP head", "radio", "clip",
-     "data/cache/fewshot_512_radio_clip.pt", 512),
+     "fewshot_512_radio_clip.pt", 512),
     ("siglip", "RADIO SigLIP head", "radio", "siglip",
-     "data/cache/fewshot_512_radio_siglip.pt", 512),
+     "fewshot_512_radio_siglip.pt", 512),
     ("dino_v2", "RADIO DINOv2 head", "radio", "dino_v2",
-     "data/cache/fewshot_512_radio_dinov2.pt", 512),
+     "fewshot_512_radio_dinov2.pt", 512),
     ("sam", "RADIO SAM head", "radio", "sam",
-     "data/cache/fewshot_512_radio_sam.pt", 512),
+     "fewshot_512_radio_sam.pt", 512),
 ]
 
 
@@ -218,7 +219,7 @@ def draw(results, args):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--h5", type=Path, default=Path("data/pineapple_960x544.h5"))
+    ap.add_argument("--h5", type=paths.dataset, default=paths.dataset("pineapple_960x544.h5"))
     ap.add_argument("--mode", default="rgb", choices=("rgb", "depth", "rgb+depth"))
     ap.add_argument("--n", type=int, default=3000, help="patches sampled per class")
     ap.add_argument("--area", type=float, default=50,
@@ -226,6 +227,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--keep-cache", action="store_true")
+    ap.add_argument("--cache-dir", type=Path, default=None,
+                    help="where feature caches live; defaults to paths.cache_dir")
     ap.add_argument("--out", type=Path, default=Path("paper/figures/proto_tsne.pdf"))
     ap.add_argument("--json", type=Path, default=Path("reports/proto_tsne.json"))
     ap.add_argument("--fs", type=float, default=11.0,
@@ -249,7 +252,7 @@ def main() -> None:
     results, t0 = {}, time.time()
     for key, label, enc, adaptor, cache, res in SPACES:
         print(f"[{label}]", flush=True)
-        cache = Path(cache)
+        cache = paths.cache_file(cache, args.cache_dir)
         created = ensure_cache(enc, adaptor, cache, args.h5, res, args.batch, dev)
         X, y, img_id, dim = sample_patches(cache, args.mode, args.n, args.seed,
                                            args.area)

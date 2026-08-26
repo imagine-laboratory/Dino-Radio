@@ -40,21 +40,21 @@ from odfund.encoders.backbones import (
 
 # name -> (cache path, label, resolution, encoder kind, adaptor, default cache batch)
 ENCODERS = {
-    "dinov2": ("data/cache/fewshot_448.pt", "DINOv2-B", 448,
+    "dinov2": ("fewshot_448.pt", "DINOv2-B", 448,
                 "dinov2", None, 16),
-    "radio": ("data/cache/fewshot_512_radio.pt", "AM-RADIO", 512,
+    "radio": ("fewshot_512_radio.pt", "AM-RADIO", 512,
               "radio", None, 16),
-    "radio1024": ("data/cache/fewshot_1024_radio.pt", "AM-RADIO 1024px", 1024,
+    "radio1024": ("fewshot_1024_radio.pt", "AM-RADIO 1024px", 1024,
                   "radio", None, 8),
-    "radiosam": ("data/cache/fewshot_512_radio_sam.pt", "AM-RADIO + SAM", 512,
+    "radiosam": ("fewshot_512_radio_sam.pt", "AM-RADIO + SAM", 512,
                  "radio", "sam", 16),
     # RADIO's other distilled readout heads: the same trunk tokens projected
     # into one teacher's convention, all on the same 32x32 grid at 512px.
-    "radioclip": ("data/cache/fewshot_512_radio_clip.pt", "AM-RADIO + CLIP",
+    "radioclip": ("fewshot_512_radio_clip.pt", "AM-RADIO + CLIP",
                   512, "radio", "clip", 16),
-    "radiosiglip": ("data/cache/fewshot_512_radio_siglip.pt",
+    "radiosiglip": ("fewshot_512_radio_siglip.pt",
                     "AM-RADIO + SigLIP", 512, "radio", "siglip", 16),
-    "radiodino": ("data/cache/fewshot_512_radio_dinov2.pt",
+    "radiodino": ("fewshot_512_radio_dinov2.pt",
                   "AM-RADIO + DINOv2", 512, "radio", "dino_v2", 16),
 }
 
@@ -62,13 +62,12 @@ ENCODERS = {
 def ensure_feature_cache(name: str, args: argparse.Namespace) -> Path:
     """Build a requested encoder cache through the toolbox when it is missing."""
     cache_name, label, res, encoder, adaptor, default_batch = ENCODERS[name]
-    cache = Path(cache_name)
-    # A caller may redirect the whole cache set to another volume; the file
-    # names stay the same so an existing cache is still recognised.
-    cache_dir = getattr(args, "cache_dir", None)
-    if cache_dir is not None:
-        cache = Path(cache_dir) / cache.name
-        cache.parent.mkdir(parents=True, exist_ok=True)
+    # Caches are large and regenerable, so they usually live on scratch rather
+    # than beside the code. --cache-dir wins; otherwise paths.cache_dir decides.
+    # The file names are fixed either way, so pointing a run at an existing
+    # directory reuses that cache instead of rebuilding it.
+    cache = paths.cache_file(cache_name, getattr(args, "cache_dir", None))
+    cache.parent.mkdir(parents=True, exist_ok=True)
     if cache.exists():
         return cache
 
