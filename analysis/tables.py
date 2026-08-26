@@ -295,44 +295,76 @@ def ablation_table(out: Path, shots=(1, 4, 20, 40), encoder="dinov2",
 
 def shuffle_table(out: Path, encoders=("dinov2", "radio"),
                   shots=(1, 4, 20, 40), all_shots=(1, 2, 4, 10, 20, 40)) -> None:
-    """Aligned versus cross-block shuffled depth, with the mean gap per encoder."""
+    """Aligned versus cross-block shuffled depth, on both metrics.
+
+    The two metrics disagree, which is the reason both are shown.  Detection
+    quality is nearly indifferent to shuffling once the support set is large --
+    on DINOv2-B the shuffled field even scores higher at two support sizes --
+    while counting error is worse under shuffling at every support size for
+    both backbones.  Reporting F1 alone would understate the effect and invite
+    the reading that depth alignment does not matter.
+
+    $\\Delta$ is signed so that positive always means aligned is better: it is
+    aligned $-$ shuffled for F1, and shuffled $-$ aligned for MAE.
+    """
     label = {"dinov2": "DINOv2-B", "radio": "AM-RADIO"}
     main = json.loads(Path("reports/fewshot_multiseed_otsu_test.json").read_text())["summary"]
     control = json.loads(Path("reports/depth_alignment_control_test.json").read_text())["summary"]
+
+    def pair(encoder, shot, metric):
+        key = ("rgb+depth" if "rgb+depth" in control[encoder]
+               else list(control[encoder])[0])
+        return (float(main[encoder]["rgb+depth"][str(shot)][metric]),
+                float(control[encoder][key][str(shot)][metric]))
+
+    blocks = [("f1", "IoU F1 $\\uparrow$", "{:.3f}", "${:+.3f}$", 1),
+              ("count_mae", "count MAE $\\downarrow$", "{:.2f}", "${:+.2f}$", -1)]
     body = []
-    for index, encoder in enumerate(encoders):
-        key = "rgb+depth" if "rgb+depth" in control[encoder] else list(control[encoder])[0]
-        aligned = [float(main[encoder]["rgb+depth"][str(s)]["f1"]) for s in shots]
-        shuffled = [float(control[encoder][key][str(s)]["f1"]) for s in shots]
-        gap = [a - b for a, b in zip(aligned, shuffled)]
-        # The table shows a subset of support sizes; the mean covers all of
-        # them so it is not biased by which columns were displayed.
-        mean_gap = float(np.mean([
-            float(main[encoder]["rgb+depth"][str(s)]["f1"])
-            - float(control[encoder][key][str(s)]["f1"]) for s in all_shots]))
-        if index:
+    for block_index, (metric, title, fmt, dfmt, sign) in enumerate(blocks):
+        if block_index:
             body.append("    \\midrule")
-        body.append(f"    {label[encoder]} & aligned & "
-                    + " & ".join(f"{v:.3f}" for v in aligned) + " & \\\\")
-        body.append(f"     & shuffled & "
-                    + " & ".join(f"{v:.3f}" for v in shuffled) + " & \\\\")
-        body.append(f"     & $\\Delta$ & "
-                    + " & ".join(f"{v:+.3f}" for v in gap)
-                    + f" & \\textbf{{{mean_gap:+.3f}}} \\\\")
+        body.append(f"    \\multicolumn{{{2 + len(shots) + 2}}}{{l}}"
+                    f"{{\\emph{{{title}}}}} \\\\[1pt]")
+        for encoder_index, encoder in enumerate(encoders):
+            if encoder_index:
+                body.append("    \\addlinespace[1pt]")
+            aligned = [pair(encoder, s, metric)[0] for s in shots]
+            shuffled = [pair(encoder, s, metric)[1] for s in shots]
+            # Signed so positive is always "aligned wins", whichever the metric.
+            delta = [sign * (a - b) for a, b in zip(aligned, shuffled)]
+            every = [sign * (lambda p: p[0] - p[1])(pair(encoder, s, metric))
+                     for s in all_shots]
+            mean_delta = float(np.mean(every))
+            wins = sum(1 for d in every if d > 0)
+            body += [
+                f"    {label[encoder]} & aligned & "
+                + " & ".join(fmt.format(v) for v in aligned) + " & & \\\\",
+                "     & shuffled & "
+                + " & ".join(fmt.format(v) for v in shuffled) + " & & \\\\",
+                "     & $\\Delta$ & "
+                + " & ".join(dfmt.format(v) for v in delta)
+                + " & $\\mathbf{" + dfmt.format(mean_delta).strip("$") + "}$"
+                + f" & {wins}/{len(all_shots)} \\\\",
+            ]
     text = "\n".join([
         "\\begin{table}[t]", "  \\centering", "  \\scriptsize",
-        "  \\setlength{\\tabcolsep}{3pt}",
-        "  \\caption{\\textbf{Shuffled-depth control}, RGB\\,+\\,D, pineapple test, "
-        "IoU F1. Each query keeps its RGB features and receives depth features "
-        "from a different capture block, so dimensionality and the depth feature "
-        "distribution are unchanged and only spatial correspondence is destroyed. "
-        "$\\Delta$ is aligned minus shuffled; the last column averages it over "
-        "all six support sizes, including the two not shown.}",
+        "  \\setlength{\\tabcolsep}{2pt}",
+        "  \\caption{\\textbf{Shuffled-depth control} on the pineapple test split, "
+        "RGB\\,+\\,D. Each query keeps its own RGB features and receives depth "
+        "features from a different capture block, so the dimensionality and the "
+        "depth feature distribution are unchanged and only spatial correspondence "
+        "is destroyed. $\\Delta$ is signed so that positive always favours aligned "
+        "depth (aligned $-$ shuffled for F1, shuffled $-$ aligned for MAE); "
+        "\\emph{mean} averages it over all six support sizes, including the two "
+        "not shown, and \\emph{wins} counts those at which aligned depth is ahead. "
+        "Counting error separates the two conditions at every support size for "
+        "both backbones, while detection quality does not: on DINOv2-B the "
+        "shuffled field scores marginally higher at $K{=}10$ and $K{=}40$.}",
         "  \\label{tab:shuffle}",
-        "  \\begin{tabular}{ll" + "c" * len(shots) + "c}", "    \\toprule",
+        "  \\begin{tabular}{ll" + "c" * len(shots) + "cc}", "    \\toprule",
         "    Encoder & Depth & "
         + " & ".join(f"\\textbf{{{s}}}" for s in shots)
-        + " & \\textbf{mean} \\\\",
+        + " & \\textbf{mean} & \\textbf{wins} \\\\",
         "    \\midrule", *body, "    \\bottomrule", "  \\end{tabular}",
         "\\end{table}", ""])
     out.write_text(text)
