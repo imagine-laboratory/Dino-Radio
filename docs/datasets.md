@@ -24,8 +24,10 @@ support/query boundary.
 Once downloaded, build the packed file and the splits:
 
 ```bash
-python odfund/data/builders/pineapple.py --raw /path/to/raw --out $DATA/pineapple_960x544.h5
-python odfund/data/builders/splits.py --h5 $DATA/pineapple_960x544.h5
+# expects the two zips and labels_contents.csv under $DATA/pineapple/,
+# or pass --rgb-zip / --depth-zip / --labels explicitly
+python -m odfund.data.builders.pineapple --out $DATA/pineapple_960x544.h5
+python -m odfund.data.builders.splits    --h5  $DATA/pineapple_960x544.h5
 ```
 
 Depth is predicted with Depth Anything, not measured by a sensor.
@@ -35,7 +37,8 @@ Depth is predicted with Depth Anything, not measured by a sensor.
 Public release: <https://zenodo.org/records/8102217>.
 
 ```bash
-python odfund/data/builders/amodal_apple.py --raw /path/to/AmodalAppleSize_RGB-D \
+python -m odfund.data.builders.amodal_apple \
+    --root /path/to/AmodalAppleSize_RGB-D --content-crop \
     --out $DATA/amodal_apple_content_544.h5
 ```
 
@@ -44,10 +47,9 @@ and the channel is noisier than the dataset's own RGB. The paper therefore also
 reports predicted depth, which lifts every method including both baselines:
 
 ```bash
-python odfund/data/builders/depth_da3.py --h5 $DATA/amodal_apple_content_544.h5 \
-    --out $DATA/apple_depth_da3.npy
-python odfund/data/builders/replace_depth.py --h5 $DATA/amodal_apple_content_544.h5 \
-    --depth $DATA/apple_depth_da3.npy --out $DATA/amodal_apple_content_544_da3.h5
+$DA3_PYTHON -m odfund.data.builders.replace_depth \
+    --h5 $DATA/amodal_apple_content_544.h5 \
+    --out $DATA/amodal_apple_content_544_da3.h5
 ```
 
 ## PhenoBench
@@ -56,8 +58,8 @@ Public release: <https://www.phenobench.org>. Crop is the target class
 (semantic ids 1 and 3); plot id is the capture block.
 
 ```bash
-python odfund/data/builders/phenobench.py --raw /path/to/PhenoBench \
-    --out $DATA/phenobench_544.h5
+python -m odfund.data.builders.phenobench \
+    --root /path/to/PhenoBench --out $DATA/phenobench_544.h5
 ```
 
 Depth is predicted, as PhenoBench ships none. Shots stop at 20 because the

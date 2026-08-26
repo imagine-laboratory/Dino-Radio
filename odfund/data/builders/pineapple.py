@@ -23,7 +23,7 @@ each image has a different number of them.
 
 Usage
 -----
-    python scripts/build_h5.py --out data/pineapple_960x544.h5
+    python -m odfund.data.builders.pineapple --out data/pineapple_960x544.h5
 """
 
 from __future__ import annotations
@@ -126,11 +126,21 @@ def read_labels(csv_path: str) -> dict[str, list[tuple[int, float, float, float,
 
 
 def main() -> None:
+    # The zip readers reach these through module scope, so the CLI overrides
+    # are bound here once rather than threaded through every call below.
+    global RGB_ZIP, DEPTH_ZIP, LABELS_CSV
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--rgb-zip", default=RGB_ZIP,
+                    help="FULL_VERTICAL_PINEAPPLE.zip (default: under data_dir)")
+    ap.add_argument("--depth-zip", default=DEPTH_ZIP,
+                    help="FULL_UNIFIED_DEPTH_BASE_V2.zip (default: under data_dir)")
+    ap.add_argument("--labels", default=LABELS_CSV,
+                    help="labels_contents.csv (default: under data_dir)")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--limit", type=int, default=0, help="debug: only pack N images")
     args = ap.parse_args()
+    RGB_ZIP, DEPTH_ZIP, LABELS_CSV = args.rgb_zip, args.depth_zip, args.labels
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -212,7 +222,7 @@ def main() -> None:
     size_gb = args.out.stat().st_size / 1e9
     print(f"\nwrote {args.out}  ({size_gb:.2f} GB)")
     print(f"  {n} images, {int(has_labels.sum())} labelled, {len(boxes_arr)} boxes")
-    print("  next: python scripts/make_splits.py --h5", args.out)
+    print("  next: python -m odfund.data.builders.splits --h5", args.out)
 
 
 if __name__ == "__main__":

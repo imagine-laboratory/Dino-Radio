@@ -13,7 +13,7 @@ support set.
 ## Quick start
 
 ```bash
-git clone <this repo> && cd OD-Fund-D
+git clone https://github.com/ManfredGonzalez/OD-Fund-D.git && cd OD-Fund-D
 conda env create -f environment.yml
 conda activate odfund
 pip install -e .

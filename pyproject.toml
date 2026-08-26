@@ -9,6 +9,7 @@ description = "Training-free few-shot object detection with frozen vision founda
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
+authors = [{ name = "Manfred Gonzalez Hernandez" }]
 
 # Torch is deliberately absent: its wheel is CUDA-specific and must be chosen
 # for the target machine. See environment.yml, or install it first by hand.
