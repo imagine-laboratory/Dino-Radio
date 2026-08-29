@@ -93,6 +93,7 @@ def _load_encoder(encoder, device, encoder_id, radio_root, radio_version, radio_
     return model, patch, apply_fn
 
 
+@torch.no_grad()
 def extract(ds, rows, res, batch, device, encoder="dinov2", encoder_id=MODEL_ID,
             radio_root=RADIO_ROOT, radio_version=RADIO_VERSION, radio_adaptor=None):
     """-> rgb_feat, depth_feat (N, G, G, C) float16, boxes list, grid."""
@@ -117,7 +118,12 @@ def extract(ds, rows, res, batch, device, encoder="dinov2", encoder_id=MODEL_ID,
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
                 tok = apply_fn(x)
             b, n, c = tok.shape
-            out[key].append(tok.reshape(b, grid, grid, c).float().cpu().half())
+            # detach before storing: .cpu() preserves grad_fn, so without this
+            # every batch's autograd graph stays alive on the GPU through the
+            # tensors held in `out`, and the cache build OOMs part-way through
+            # a full split no matter how small the batch is.
+            out[key].append(
+                tok.reshape(b, grid, grid, c).detach().float().cpu().half())
         print(f"  {min(start + batch, len(rows))}/{len(rows)}", end="\r", flush=True)
 
     del model
