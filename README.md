@@ -96,6 +96,38 @@ python -m odfund.paths                   # shows what resolved, and from where
 Any entry can also be set through an environment variable, which takes
 precedence.
 
+### Model weights
+
+**Nothing to download by hand.** Both frozen backbones fetch themselves on
+first use:
+
+| backbone | how it arrives | size | cached in |
+|---|---|---|---|
+| DINOv2-B (with registers) | Hugging Face hub, automatic | ~331 MB | `$HF_HOME`, default `~/.cache/huggingface` |
+| AM-RADIO v2.5-B | `torch.hub`, automatic, via RADIO's `hubconf` | ~649 MB | `$TORCH_HOME/hub/checkpoints`, default `~/.cache/torch` |
+
+DINOv2 needs no configuration at all. AM-RADIO needs a **source checkout**
+(it is not on PyPI and is loaded through its own `hubconf.py`), then a version
+name — not a file:
+
+```bash
+git clone https://github.com/NVlabs/RADIO.git ~/RADIO
+```
+
+```yaml
+# paths.local.yaml
+radio_root: /home/you/RADIO
+radio_checkpoint: radio_v2.5-b     # a version name; downloads on first use
+```
+
+Redirect either cache with `hf_home` / `torch_home` in `paths.local.yaml` if
+`$HOME` is small or not shared between cluster nodes. `radio_checkpoint` also
+accepts a path to a checkpoint you manage yourself. Details:
+[docs/backbones.md](docs/backbones.md).
+
+**Run without AM-RADIO** by passing `--encoders dinov2`; then no checkout and
+no RADIO download are needed at all.
+
 **Sanity check, no GPU and no dataset needed** — this rebuilds every figure and
 table in the paper from the committed per-seed results, in about a minute:
 

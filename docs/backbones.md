@@ -19,11 +19,16 @@ The resolutions differ because the patch sizes do (14 for DINOv2, 16 for RADIO);
 
 ## DINOv2
 
-Nothing to install. It is pulled from the Hugging Face hub on first use:
+Nothing to install and nothing to download by hand. It is pulled from the
+Hugging Face hub on first use:
 
 ```
 facebook/dinov2-with-registers-base
 ```
+
+87M parameters, about 331 MB on disk, cached under `$HF_HOME`
+(`~/.cache/huggingface` by default). Set `hf_home` in `paths.local.yaml` to
+move it.
 
 Two details in `odfund/encoders/backbones.py` matter and are easy to get wrong
 if you reimplement it:
@@ -39,24 +44,39 @@ if you reimplement it:
 ## AM-RADIO
 
 RADIO is **not** on PyPI and is not vendored here. It is loaded through its own
-`hubconf.py`, so you need a source checkout and a checkpoint:
+`hubconf.py`, so you need a source checkout:
 
 ```bash
 git clone https://github.com/NVlabs/RADIO.git /path/to/RADIO
-# then fetch a v2.5-B checkpoint, e.g.
-wget -P /path/to/ \
-  https://huggingface.co/nvidia/RADIO/resolve/main/radio-v2.5-b_half.pth.tar
 ```
 
-Point the repository at both:
+**You do not need to download the checkpoint yourself.** Give
+`radio_checkpoint` a *version name* and RADIO's `hubconf` fetches it through
+`torch.hub` on first use:
 
 ```yaml
 # paths.local.yaml
 radio_root: /path/to/RADIO
-radio_checkpoint: /path/to/radio-v2.5-b_half.pth.tar
+radio_checkpoint: radio_v2.5-b      # the paper's backbone; downloads on demand
 ```
 
-or `export RADIO_ROOT=... RADIO_CHECKPOINT=...`.
+or `export RADIO_ROOT=... RADIO_CHECKPOINT=radio_v2.5-b`.
+
+`radio_v2.5-b` is 649 MB and lands in `$TORCH_HOME/hub/checkpoints`
+(`~/.cache/torch` by default). Set `torch_home` in `paths.local.yaml` to put it
+elsewhere — worth doing on a cluster where `$HOME` is small or not shared
+between nodes.
+
+The version names come from `RESOURCE_MAP` in RADIO's `radio/common.py`;
+`radio_v2.5-l`, `radio_v2.5-h` and `radio_v2.5-g` are the larger variants. The
+paper uses **`radio_v2.5-b`** throughout.
+
+If you would rather manage the file yourself, `radio_checkpoint` also accepts a
+path to an existing checkpoint, which `hubconf` loads directly:
+
+```bash
+wget https://huggingface.co/nvidia/RADIO/resolve/main/radio-v2.5-b_half.pth.tar
+```
 
 `_load_encoder` prepends `radio_root` to `sys.path` and imports `radio_model`
 from `hubconf`, so the checkout must be the repository root (the directory that

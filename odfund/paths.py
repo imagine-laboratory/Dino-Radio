@@ -33,6 +33,9 @@ _DEFAULTS: dict[str, str] = {
     # the HF default (~/.cache/huggingface); set it on a cluster where $HOME is
     # small or not shared between nodes.
     "hf_home": "",
+    # Where torch.hub caches downloads (AM-RADIO's checkpoint). Same reasoning
+    # as hf_home: on a cluster $HOME is often small or not shared across nodes.
+    "torch_home": "",
     "runs_dir": str(REPO_ROOT / "runs"),
     "reports_dir": str(REPO_ROOT / "reports"),
     # AM-RADIO: a source checkout (for hubconf) plus a checkpoint.
@@ -59,7 +62,8 @@ _ENV = {key: {"radio_root": "RADIO_ROOT",
               "radio_checkpoint": "RADIO_CHECKPOINT",
               "pet_dino_root": "PET_DINO_ROOT",
               "geco2_root": "GECO2_ROOT",
-              "hf_home": "HF_HOME"}.get(key, f"ODFUND_{key.upper()}")
+              "hf_home": "HF_HOME",
+              "torch_home": "TORCH_HOME"}.get(key, f"ODFUND_{key.upper()}")
         for key in _DEFAULTS}
 
 _cache: dict[str, str] | None = None
@@ -156,6 +160,18 @@ def apply_hf_home() -> None:
     configured = get("hf_home")
     if configured:
         os.environ.setdefault("HF_HOME", str(Path(configured).expanduser()))
+
+
+def apply_torch_home() -> None:
+    """Point torch.hub downloads at ``torch_home`` when one is configured.
+
+    AM-RADIO's checkpoint is fetched by ``torch.hub.load_state_dict_from_url``
+    into ``$TORCH_HOME/hub/checkpoints``. Only ever *sets* the variable, so a
+    ``TORCH_HOME`` already exported in the shell keeps working.
+    """
+    configured = get("torch_home")
+    if configured:
+        os.environ.setdefault("TORCH_HOME", str(Path(configured).expanduser()))
 
 
 def main() -> None:
