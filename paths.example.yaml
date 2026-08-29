@@ -12,18 +12,20 @@
 data_dir: /path/to/datasets          # holds the packed *.h5 files
 cache_dir: /path/to/feature_cache    # patch-token caches; large, regenerable
 
-# Where Hugging Face keeps downloaded weights (DINOv2 is fetched from the hub).
-# Leave blank for the HF default, ~/.cache/huggingface. Set it on a cluster
-# where $HOME is small or is not shared between nodes.
-hf_home: /path/to/hf-cache
+# Where downloaded weights are cached. Leave blank for the defaults
+# (~/.cache/huggingface and ~/.cache/torch). Set them on a cluster where $HOME
+# is small or is not shared between nodes.
+hf_home: /path/to/hf-cache        # DINOv2, ~331 MB
+torch_home: /path/to/torch-cache  # AM-RADIO checkpoint, ~649 MB
 runs_dir: ./runs
 reports_dir: ./reports
 
 # --- AM-RADIO (frozen backbone) -------------------------------------------
-# A source checkout, because the model is loaded through its hubconf, and a
-# checkpoint. See docs/backbones.md.
+# Only a source checkout is required: the model is loaded through its hubconf.
+# radio_checkpoint takes a VERSION NAME, and hubconf downloads it on first use
+# (649 MB). It also accepts a path to a checkpoint you manage yourself.
 radio_root: /path/to/RADIO
-radio_checkpoint: /path/to/radio-v2.5-b_half.pth.tar
+radio_checkpoint: radio_v2.5-b
 
 # --- baselines (each in its own interpreter; see docs/baselines.md) --------
 pet_dino_python: /path/to/envs/pet-dino/bin/python

@@ -70,6 +70,9 @@ def _load_encoder(encoder, device, encoder_id, radio_root, radio_version, radio_
     elif encoder == "radio":
         import sys
 
+        # A version name such as "radio_v2.5-b" makes hubconf download the
+        # checkpoint itself; a path to an existing file is loaded directly.
+        paths.apply_torch_home()
         radio_root = Path(radio_root) if str(radio_root or "") \
             else paths.require("radio_root")
         if not radio_version:
