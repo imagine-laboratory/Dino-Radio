@@ -1,6 +1,10 @@
-# Few-Shot Object Detection with Frozen Vision Foundation Models
+# From Frozen Features to Field Detections
+
+### Few-Shot Agricultural Object Detection with RGB and Depth
 
 **No training. No fine-tuning. No learned detection head.**
+
+WACV 2027, Applications Track
 
 <p align="center">
   <img src="assets/Teaser_WACV-1.png" width="88%" alt="Teaser: a handful of annotated RGB-D support images condition a detector built directly in the feature space of a frozen encoder.">
@@ -14,8 +18,15 @@ field into instances with an Otsu threshold whose class count is fitted on the
 support set.
 
 On aerial pineapple imagery this reaches **2.8× the IoU F1 of the strongest
-evaluated baseline** at 40 support images, and adding predicted depth gives the
-lowest counting error we measure.
+evaluated baseline** at 40 support images. Predicted relative depth alone
+recovers **92% of the RGB performance** with DINOv2 at K=40, and RGB–depth
+fusion reduces counting error for both encoders — a modest, encoder-dependent
+gain rather than a uniform one.
+
+This repository also releases the **Pineapple Plantation (PP) dataset**: 4,908
+temporally structured aerial RGB frames, of which **1,995 are annotated with
+17,609 pineapple bounding boxes**, together with predicted relative-depth maps
+and leakage-aware splits.
 
 ---
 
@@ -128,6 +139,11 @@ pineapple_splits/
   splits.csv                       one row per frame: split, capture block, session, ...
   README.txt
 ```
+
+These 1,770 frames are the annotated frames that survive the leakage-aware
+split: of the dataset's 1,995 annotated frames (17,609 boxes), 225 fall in the
+20-frame buffers discarded at every partition boundary and so belong to no
+split.
 
 `images/` is lossless PNG at 960×544, `depth/` is single-channel predicted
 relative depth, and `labels/` is YOLO format (`0 cx cy w h`, normalised to the
@@ -355,10 +371,12 @@ No weights are stored in this repository.
 ## Citation
 
 ```bibtex
-@inproceedings{gonzalez2027fewshot,
-  title     = {Few-Shot Object Detection with Frozen Vision Foundation Models},
+@inproceedings{gonzalez2027frozen,
+  title     = {From Frozen Features to Field Detections: Few-Shot Agricultural
+               Object Detection with RGB and Depth},
   author    = {Gonzalez Hernandez, Manfred},
-  booktitle = {IEEE/CVF Winter Conference on Applications of Computer Vision (WACV)},
+  booktitle = {IEEE/CVF Winter Conference on Applications of Computer Vision (WACV),
+               Applications Track},
   year      = {2027}
 }
 ```
