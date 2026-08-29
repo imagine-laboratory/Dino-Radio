@@ -110,6 +110,74 @@ def figure_main(rows, out: Path) -> None:
     print(f"  wrote {out}")
 
 
+def figure_main_compact(rows, out: Path, layout="quad") -> None:
+    """The main comparison, re-laid out for one column.
+
+    Two shapes.  "stack" puts the three input conditions in a vertical strip,
+    sharing one x axis.  "quad" uses a 2x2 grid and spends the empty fourth
+    cell on the legend, which is the smaller of the two on the page: three
+    square-ish panels in two rows beat three in one column.
+    """
+    panels = [("rgb", "RGB"), ("depth", "Depth"), ("rgb+depth", "RGB + Depth")]
+    series = (("geco2", AQUA, "GeCo2", "^", True),
+              ("pet_dino", ORANGE, "PET-DINO", "s", True),
+              ("radio", VIOLET, "Ours (AM-RADIO)", "D", False),
+              ("dinov2", BLUE, "Ours (DINOv2-B)", "o", False))
+    if layout == "stack":
+        figure, axes = plt.subplots(3, 1, figsize=(3.35, 4.15), sharex=True,
+                                    sharey=True)
+        cells, legend_ax = list(axes), None
+    else:
+        figure, axes = plt.subplots(2, 2, figsize=(3.35, 2.95), sharex=True,
+                                    sharey=True)
+        cells, legend_ax = [axes[0][0], axes[0][1], axes[1][0]], axes[1][1]
+
+    for index, (ax, (modality, title)) in enumerate(zip(cells, panels)):
+        for order, (variant, colour, label, marker, dashed) in enumerate(series):
+            mean, sd = curve(rows, "pineapple", "test", variant, modality)
+            if np.isnan(mean).all():
+                continue
+            band(ax, mean, sd, colour, label, marker, dashed, zorder=3 + order)
+        # In the quad layout the Depth panel sits above the legend, not above
+        # another panel, so it needs its own x labels; sharex would drop them.
+        bottom = (index == 2) if layout == "stack" else (index in (1, 2))
+        left = True if layout == "stack" else (index in (0, 2))
+        style(ax, ylabel="IoU F1" if left else None, xlabel=bottom)
+        ax.set_title(title, fontsize=7.6, color=INK, pad=2.5)
+        ax.set_ylim(0.0, 0.70)
+        ax.set_yticks([0.0, 0.2, 0.4, 0.6])
+        ax.tick_params(labelsize=6.8)
+        if not left:
+            ax.tick_params(labelleft=False)
+        if bottom:
+            ax.tick_params(labelbottom=True)
+
+    handles, labels = cells[0].get_legend_handles_labels()
+    order = [labels.index(l) for l in ("Ours (DINOv2-B)", "Ours (AM-RADIO)",
+                                       "PET-DINO", "GeCo2")]
+    hl = ([handles[i] for i in order], [labels[i] for i in order])
+    if legend_ax is None:
+        # nothing sits in the RGB+D panel's lower left, so the legend goes there
+        cells[2].legend(*hl, fontsize=6.4, frameon=False, loc="lower left",
+                        handlelength=1.8, labelspacing=0.2, handletextpad=0.45,
+                        borderpad=0.1, labelcolor=INK2)
+        cells[2].annotate("both competitors are RGB-only", (44, 0.30),
+                          color=MUTED, fontsize=6.0, ha="right", va="bottom")
+    else:
+        legend_ax.axis("off")
+        legend_ax.legend(*hl, fontsize=6.6, frameon=False, loc="center",
+                         handlelength=1.9, labelspacing=0.5, handletextpad=0.5,
+                         borderpad=0.1, labelcolor=INK2)
+        legend_ax.annotate("both competitors\nare RGB-only", (0.5, 0.06),
+                           xycoords="axes fraction", color=MUTED, fontsize=6.0,
+                           ha="center", va="bottom", linespacing=1.25)
+    figure.tight_layout(pad=0.3, w_pad=0.7, h_pad=0.6)
+    figure.savefig(out, bbox_inches="tight", pad_inches=0.01)
+    plt.close(figure)
+    w, h = figure.get_size_inches()
+    print(f"  wrote {out}  ({w:.2f} x {h:.2f} in)")
+
+
 def figure_combined(rows, out: Path) -> None:
     """Both metrics in one grid: rows are metrics, columns are input conditions.
 
@@ -508,6 +576,8 @@ def main() -> None:
     rows = load(args.csv)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     figure_main(rows, args.out_dir / "fig_pineapple_main.pdf")
+    figure_main_compact(rows, args.out_dir / "fig_pineapple_main_quad.pdf", "quad")
+    figure_main_compact(rows, args.out_dir / "fig_pineapple_main_stack.pdf", "stack")
     figure_count(rows, args.out_dir / "fig_pineapple_count_mae.pdf")
     figure_combined(rows, args.out_dir / "fig_pineapple_combined.pdf")
     figure_mae_bars(rows, args.out_dir / "fig_pineapple_mae_bars.pdf")
