@@ -148,8 +148,14 @@ PNGs and YOLO labels. You do **not** need the 10 GB packed file — you rebuild 
 equivalent one locally in a few minutes.
 
 > **Verified:** following exactly these steps reproduces the published
-> pineapple numbers **bit-identically** — all five seeds and all 21 metrics
-> agree with `reports/fewshot_multiseed_otsu_test.json` to within 1e-12.
+> pineapple numbers to within ordinary GPU floating-point noise — on the
+> same machine and driver used to generate the release, all five seeds and
+> all 21 metrics agreed with the stored `fewshot_multiseed_otsu_test.json`
+> to within 1e-12. That raw JSON is regenerable but is *not* committed (see
+> `.gitignore`); `reports/per_seed_csv/ours_per_seed.csv` is the tracked,
+> per-seed record to diff against on a fresh clone. Expect small
+> (sub-percent) per-seed differences across different GPUs/driver stacks —
+> the aggregate numbers should still land inside the reported ±sd.
 
 ### 1. Download
 
@@ -221,18 +227,26 @@ python experiments/run_ours.py \
 ```
 
 The first run builds the patch-token cache (a few minutes on one GPU); later
-runs reuse it. Compare against the published run:
+runs reuse it. `reports/fewshot_multiseed_otsu_test.json` is the file this
+command writes on the machine it was developed on, and it is not committed
+(only its extracted per-seed rows are — see below), so compare against the
+tracked CSV instead:
 
 ```bash
 python - <<'EOF'
-import json
+import csv, json, statistics
 mine = json.load(open("reports/my_pineapple.json"))["summary"]["dinov2"]["rgb"]["40"]
-ref  = json.load(open("reports/fewshot_multiseed_otsu_test.json"))["summary"]["dinov2"]["rgb"]["40"]
-print(f"yours {mine['f1']:.6f}   published {ref['f1']:.6f}")
+rows = [r for r in csv.DictReader(open("reports/per_seed_csv/ours_per_seed.csv"))
+        if (r["dataset"], r["encoder"], r["modality"], r["shot"])
+           == ("pineapple", "dinov2", "rgb", "40")]
+ref_f1 = statistics.mean(float(r["f1"]) for r in rows)
+print(f"yours {mine['f1']:.6f}   published {ref_f1:.6f}")
 EOF
 ```
 
-You should see `0.577314` both times.
+You should see both numbers close to `0.577`, agreeing exactly if run on the
+same GPU/driver stack the release was built on, and within ordinary
+floating-point noise otherwise.
 
 ### Two things that will trip you up
 
