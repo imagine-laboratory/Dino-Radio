@@ -7,7 +7,7 @@
 WACV 2027, Applications Track
 
 <p align="center">
-  <img src="assets/Teaser_WACV-1.png" width="88%" alt="Teaser: a handful of annotated RGB-D support images condition a detector built directly in the feature space of a frozen encoder.">
+  <img src="assets/Teaser_WACV-1.png" width="70%" alt="Teaser: a handful of annotated RGB-D support images condition a detector built directly in the feature space of a frozen encoder.">
 </p>
 
 A handful of annotated support images condition a detector built directly in the
