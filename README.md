@@ -343,9 +343,9 @@ AM-RADIO, and AM-RADIO's four distilled heads:
 
 <p align="center">
   <img src="assets/fig_readout_spaces-1.png" width="46%" alt="IoU F1 by frozen readout space.">
-  <img src="assets/fig_modality_gap-1.png" width="46%" alt="Modality gap between RGB and predicted depth.">
+  <img src="assets/fig_modality_gap-1.png" width="46%" alt="IoU F1 gain from RGB and depth fusion over RGB alone.">
   <br>
-  <em><strong>Figure 5.</strong> Encoder analysis: IoU F1 across frozen readout spaces (left) and the RGB-to-depth modality gap (right).</em>
+  <em><strong>Figure 5.</strong> Encoder analysis: IoU F1 across frozen readout spaces (left) and the RGB+D fusion gain over RGB alone (right).</em>
 </p>
 
 ---
