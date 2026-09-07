@@ -8,6 +8,8 @@ WACV 2027, Applications Track
 
 <p align="center">
   <img src="assets/Teaser_WACV-1.png" width="70%" alt="Teaser: a handful of annotated RGB-D support images condition a detector built directly in the feature space of a frozen encoder.">
+  <br>
+  <em><strong>Figure 1.</strong> Method overview: annotated RGB-D support images condition a detector in the dense feature space of a frozen encoder.</em>
 </p>
 
 A handful of annotated support images condition a detector built directly in the
@@ -51,6 +53,8 @@ Pineapple, held-out test split, five paired seeds. Every method sees the
 <p align="center">
   <img src="assets/fig_pineapple_main-1.png" width="46%" alt="IoU F1 against support size for RGB, depth, and RGB+D.">
   <img src="assets/fig_pineapple_mae_shots-1.png" width="46%" alt="Counting error against support size.">
+  <br>
+  <em><strong>Figure 2.</strong> Pineapple test results across support-set sizes: IoU F1 (left) and counting MAE (right) for RGB, depth, and RGB-depth fusion.</em>
 </p>
 
 | method | input | IoU F1 @ K=40 | count MAE @ K=40 |
@@ -67,6 +71,8 @@ datasets without any change:
   <img src="assets/Qualitative_Results-1.png" width="30%" alt="Pineapple qualitative results.">
   <img src="assets/Apple_qualitative-1.png" width="30%" alt="AmodalAppleSize qualitative results.">
   <img src="assets/PhenoBench_qualitative-1.png" width="30%" alt="PhenoBench qualitative results.">
+  <br>
+  <em><strong>Figure 3.</strong> Qualitative detections on Pineapple (left), AmodalAppleSize (centre), and PhenoBench (right).</em>
 </p>
 
 ---
@@ -304,6 +310,8 @@ python analysis/tables.py        # tables
 
 <p align="center">
   <img src="assets/WACV_pipeline-1.png" width="94%" alt="Pipeline: frozen encoder, whitened support prototype, score field, support-conditioned Otsu decoding.">
+  <br>
+  <em><strong>Figure 4.</strong> Detection pipeline from frozen feature extraction and prototype whitening to score-field construction and support-conditioned Otsu decoding.</em>
 </p>
 
 Four stages, one module each in [`odfund/detector/`](odfund/detector):
@@ -335,7 +343,9 @@ AM-RADIO, and AM-RADIO's four distilled heads:
 
 <p align="center">
   <img src="assets/fig_readout_spaces-1.png" width="46%" alt="IoU F1 by frozen readout space.">
-  <img src="assets/fig_modality_gap-1.png" width="46%" alt="Modality gap between RGB and predicted depth.">
+  <img src="assets/fig_modality_gap-1.png" width="46%" alt="IoU F1 gain from RGB and depth fusion over RGB alone.">
+  <br>
+  <em><strong>Figure 5.</strong> Encoder analysis: IoU F1 across frozen readout spaces (left) and the RGB+D fusion gain over RGB alone (right).</em>
 </p>
 
 ---
@@ -398,7 +408,7 @@ No weights are stored in this repository.
 
 ---
 
-## Notes for reviewers
+## Final notes
 
 * **Nothing is trained.** There is no optimiser anywhere in `odfund/`. The only
   fitted quantities are the prototype, the Otsu class count and the acceptance
