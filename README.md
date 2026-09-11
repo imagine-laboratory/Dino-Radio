@@ -1,4 +1,4 @@
-# From Frozen Features to Field Detections
+# Object Detection in the Latent Space
 
 ### Few-Shot Agricultural Object Detection with RGB and Depth
 
