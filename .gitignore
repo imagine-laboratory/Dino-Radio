@@ -48,6 +48,26 @@ env/
 *.hdf5
 *.npz
 
+# Images (existing tracked figures remain tracked)
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.tif
+*.tiff
+*.svg
+*.ico
+*.avif
+*.heic
+*.heif
+*.jp2
+*.j2k
+*.ppm
+*.pgm
+*.pbm
+
 # Python
 __pycache__/
 *.py[cod]
