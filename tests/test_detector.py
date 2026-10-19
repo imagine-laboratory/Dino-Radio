@@ -140,3 +140,10 @@ def test_descriptors():
     for mode in ("rgb", "depth", "rgb+depth"):
         key = f"descriptors_{mode.replace('+', '_')}_sum"
         assert float(descriptors(rgb, depth, mode).sum()) == pytest.approx(GOLDEN[key])
+
+
+def test_watershed_split_is_off_by_default():
+    """The published decoder has no watershed split; --split is ablation only."""
+    import inspect
+    from odfund.detector.decode import fit_otsu_instance_prior
+    assert inspect.signature(fit_otsu_instance_prior).parameters["split"].default is False

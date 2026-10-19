@@ -44,7 +44,9 @@ from odfund.encoders.backbones import descriptors
 QUERY_SPLIT = "val"
 PROTOTYPE_KIND = "cosine"
 OTSU_CLASSES = "2"
-from odfund.episodes import paired, summarise
+SHOT_UNIT = "images"
+SPLIT = False
+from odfund.episodes import draw_episode, paired, summarise
 
 
 ENCODERS = {
@@ -121,13 +123,21 @@ def _labels(boxes, grid: int, areas) -> list[np.ndarray]:
 
 
 def _prototype_and_prior(rtr, dtr, btr, labels, train_blocks, pick,
-                         mode: str, *, shuffled_train=None,
+                         mode: str, *, shuffled_train=None, kept=None,
+                         areas=(25, 50, 100),
                          quality_threshold_scale=1.0,
                          salience_recall_quantile=0.15):
     depth_pick = pick if shuffled_train is None else shuffled_train[pick]
     support = descriptors(rtr[pick], dtr[depth_pick], mode)
     flat = support.flatten(0, 2).numpy()
-    ladder = [label[pick].ravel() for label in labels]
+    grid_size = int(rtr.shape[1])
+    # Only the annotated boxes of each support image (all of them when K
+    # counts images; the seed's subset when K counts instances).
+    kept = kept if kept is not None else [None] * len(pick)
+    support_boxes = [np.asarray(btr[index]) if k is None else np.asarray(btr[index])[k]
+                     for index, k in zip(pick, kept)]
+    ladder = [np.concatenate([patch_labels(b, grid_size, core=area_to_core(area)).ravel()
+                              for b in support_boxes]) for area in areas]
     # The control has to run the pipeline the paper reports: whitened
     # prototype with the token-to-dimension shrinkage, and the Otsu class
     # count fitted on the support set.
@@ -136,12 +146,12 @@ def _prototype_and_prior(rtr, dtr, btr, labels, train_blocks, pick,
                  pyramid_prototype(flat, ladder))
     if prototype is None:
         raise RuntimeError("support draw produced no usable prototype")
-    support_boxes = [btr[index] for index in pick]
     min_dist = support_min_dist(support_boxes, int(rtr.shape[1]))
     support_scores = list(
         (flat @ prototype).reshape(len(pick), rtr.shape[1], rtr.shape[2]))
     fit_kwargs = dict(quality_threshold_scale=quality_threshold_scale,
-                      salience_recall_quantile=salience_recall_quantile)
+                      salience_recall_quantile=salience_recall_quantile,
+                      split=SPLIT)
     if OTSU_CLASSES == "auto":
         _chosen, prior, _by_class = select_otsu_classes(
             support_scores, support_boxes, min_dist, **fit_kwargs)
@@ -174,12 +184,18 @@ def run_shuffled_control(cache_path: Path, h5_path: Path, shots, seeds,
     query_shape = (len(rva), grid, grid)
     output = {str(shot): [] for shot in shots}
     started = time.time()
+    counts = [len(boxes) for boxes in btr]
     for shot in shots:
         for seed in range(seeds):
-            pick = _episode_pick(train_blocks, shot, seed)
+            try:
+                picks = draw_episode(train_blocks, counts, shot, seed, SHOT_UNIT)
+            except ValueError:
+                continue  # this seed cannot reach K objects
+            pick = np.asarray([position for position, _ in picks], dtype=np.int64)
             prototype, prior, support_boxes = _prototype_and_prior(
                 rtr, dtr, btr, labels, train_blocks, pick, "rgb+depth",
-                shuffled_train=shuffled_train,
+                shuffled_train=shuffled_train, kept=[k for _, k in picks],
+                areas=areas,
                 quality_threshold_scale=quality_threshold_scale,
                 salience_recall_quantile=salience_recall_quantile)
             query_scores = list(
@@ -450,6 +466,10 @@ def parse_args() -> argparse.Namespace:
                         default=Path("paper/figures/depth_rescue_examples.pdf"))
     parser.add_argument("--qual-png", type=Path,
                         default=Path("reports/depth_diagnostics/depth_rescue_examples.png"))
+    parser.add_argument("--shot-unit", choices=("images", "instances"), default="images",
+                        help="what K counts (must match the aligned --main run)")
+    parser.add_argument("--split", action=argparse.BooleanOptionalAction, default=False,
+                        help="watershed split (must match the aligned --main run)")
     parser.add_argument("--skip-control", action="store_true")
     parser.add_argument("--skip-qualitative", action="store_true")
     return parser.parse_args()
@@ -457,8 +477,10 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    global QUERY_SPLIT, PROTOTYPE_KIND, OTSU_CLASSES
+    global QUERY_SPLIT, PROTOTYPE_KIND, OTSU_CLASSES, SHOT_UNIT, SPLIT
     QUERY_SPLIT = args.query_split
+    SHOT_UNIT = args.shot_unit
+    SPLIT = args.split
     PROTOTYPE_KIND = args.prototype
     OTSU_CLASSES = args.otsu_classes
     # --cache-dir wins; otherwise paths.cache_dir decides, so the bare file
@@ -505,6 +527,8 @@ def main() -> None:
                                           "before descriptor concatenation"),
             "shuffle_seed": args.shuffle_seed,
             "shots": args.shots,
+            "shot_unit": args.shot_unit,
+            "split": args.split,
             "seeds": args.seeds,
             "areas": args.areas,
             "quality_threshold_scale": args.quality_threshold_scale,

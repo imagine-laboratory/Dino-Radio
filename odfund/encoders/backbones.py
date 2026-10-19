@@ -90,6 +90,22 @@ def _load_encoder(encoder, device, encoder_id, radio_root, radio_version, radio_
             out = model(x_01, feature_fmt="NLC")
             return out[radio_adaptor].features if radio_adaptor else out.features
 
+    elif encoder == "resnet50":
+        # The non-foundation control: ImageNet-supervised ResNet-50, read out
+        # at layer3 (stride 16), so 512px gives the same 32x32 grid as RADIO.
+        from torchvision.models import ResNet50_Weights, resnet50
+
+        paths.apply_torch_home()
+        model = resnet50(weights=ResNet50_Weights.IMAGENET1K_V2).to(device).eval()
+        patch = 16
+        mean, std = MEAN.to(device), STD.to(device)
+
+        def apply_fn(x_01):
+            x = (x_01 - mean) / std
+            x = model.maxpool(model.relu(model.bn1(model.conv1(x))))
+            x = model.layer3(model.layer2(model.layer1(x)))
+            return x.flatten(2).transpose(1, 2)
+
     else:
         raise ValueError(f"unknown encoder {encoder!r}")
 

@@ -178,6 +178,18 @@ def _balanced_seeded_watershed(score: np.ndarray, mask: np.ndarray,
     return labels
 
 
+def _acceptance_mask(quality: np.ndarray, salience: np.ndarray,
+                     prior: dict) -> np.ndarray:
+    """Candidates kept by the prior's acceptance rule (see ACCEPTANCE_MODES)."""
+    acceptance = prior.get("acceptance", "full")
+    if acceptance == "none":
+        return np.ones(len(quality), dtype=bool)
+    keep = quality >= float(prior.get("quality_threshold", 0.0))
+    if acceptance == "full":
+        keep = keep | (salience >= float(prior.get("salience_threshold", np.inf)))
+    return keep
+
+
 def _region_gap(left: np.ndarray, right: np.ndarray) -> float:
     """Euclidean gap between two normalised bounding rectangles."""
     left_center, left_wh = _mask_geometry(left)
@@ -263,13 +275,30 @@ def _merge_fragment_regions(regions: list[np.ndarray],
     return regions, merge_count
 
 
+ACCEPTANCE_MODES = ("full", "quality", "none")
+
+
 def fit_otsu_instance_prior(scores, boxes_list, min_dist: int,
                             quality_threshold_scale: float = 1.0,
                             salience_recall_quantile: float | None = None,
-                            n_classes: int = 2) -> dict:
-    """Fit mask geometry and candidate acceptance using support objects only."""
+                            n_classes: int = 2, *,
+                            split: bool = False, merge: bool = True,
+                            box_correction: bool = True,
+                            acceptance: str = "full") -> dict:
+    """Fit mask geometry and candidate acceptance using support objects only.
+
+    ``split``, ``merge``, ``box_correction`` and ``acceptance`` switch
+    individual decoder stages for the decoder ablation; the defaults are the
+    published detector.  The marker-controlled watershed split is off by
+    default: it did not improve IoU F1 on any dataset and raised count MAE on
+    all three, so it is not part of the method (``split=True`` restores it).
+    ``acceptance`` is "full" (geometry quality or the salience fallback),
+    "quality" (geometry quality only) or "none" (every candidate is kept).
+    """
     if n_classes < 2:
         raise ValueError("n_classes must be at least 2")
+    if acceptance not in ACCEPTANCE_MODES:
+        raise ValueError(f"acceptance must be one of {ACCEPTANCE_MODES}")
     if not 0 < quality_threshold_scale <= 1:
         raise ValueError("quality_threshold_scale must be in (0, 1]")
     if (salience_recall_quantile is not None
@@ -327,6 +356,10 @@ def fit_otsu_instance_prior(scores, boxes_list, min_dist: int,
 
     prior = {
         "n_classes": int(n_classes),
+        "split": bool(split),
+        "merge": bool(merge),
+        "box_correction": bool(box_correction),
+        "acceptance": acceptance,
         "templates": np.asarray(templates, dtype=np.float32),
         "box_templates": box_templates,
         "scale": np.asarray(scale, dtype=np.float32),
@@ -377,8 +410,7 @@ def fit_otsu_instance_prior(scores, boxes_list, min_dist: int,
     for (boxes, quality, _, _, _, detail), ground_truth in zip(
             decoded, boxes_list):
         salience = np.asarray(detail["candidate_salience"], dtype=np.float32)
-        keep = ((quality >= prior["quality_threshold"])
-                | (salience >= prior["salience_threshold"]))
+        keep = _acceptance_mask(quality, salience, prior)
         selected = boxes[keep]
         a, b, c = match_iou(selected, ground_truth, 0.5)
         tp, fp, fn = tp + a, fp + b, fn + c
@@ -438,17 +470,30 @@ def otsu_instance_boxes(score: np.ndarray, prior: dict, *,
     templates = np.asarray(prior["templates"], dtype=np.float32)
     box_templates = np.asarray(
         prior.get("box_templates", templates), dtype=np.float32)
-    atomic = _otsu_atomic_regions(
-        score, mask, int(prior["min_dist"]), box_templates,
-        float(prior.get("split_cost_threshold", 0.0)))
-    regions, n_merges = _merge_fragment_regions(
-        atomic, box_templates, int(prior["min_dist"]) / score.shape[0])
+    if prior.get("split", False):
+        atomic = _otsu_atomic_regions(
+            score, mask, int(prior["min_dist"]), box_templates,
+            float(prior.get("split_cost_threshold", 0.0)))
+    else:
+        components, n_components = ndimage.label(
+            mask, structure=np.ones((3, 3), dtype=np.int8))
+        atomic = [components == label
+                  for label in range(1, n_components + 1)]
+    if prior.get("merge", True):
+        regions, n_merges = _merge_fragment_regions(
+            atomic, box_templates, int(prior["min_dist"]) / score.shape[0])
+    else:
+        regions, n_merges = atomic, 0
+    if prior.get("box_correction", True):
+        scale = np.median(np.asarray(prior["scale"], dtype=np.float32), axis=0)
+        offset = np.median(np.asarray(prior["offset"], dtype=np.float32), axis=0)
+    else:
+        scale = np.ones(2, dtype=np.float32)
+        offset = np.zeros(2, dtype=np.float32)
     boxes, quality, salience, centers = [], [], [], []
     kept_regions = []
     for region in regions:
         activation_center, activation_wh = _mask_geometry(region)
-        scale = np.median(np.asarray(prior["scale"], dtype=np.float32), axis=0)
-        offset = np.median(np.asarray(prior["offset"], dtype=np.float32), axis=0)
         predicted_wh = activation_wh * scale
         predicted_wh = np.clip(predicted_wh, 1 / score.shape[0], 1.0)
         predicted_center = activation_center + offset * predicted_wh
@@ -469,13 +514,11 @@ def otsu_instance_boxes(score: np.ndarray, prior: dict, *,
     quality = np.asarray(quality, dtype=np.float32)
     salience = np.asarray(salience, dtype=np.float32)
     centers = np.asarray(centers, dtype=np.float32).reshape(-1, 2)
+    geometry_keep = quality >= float(prior.get("quality_threshold", 0.0))
+    salience_keep = salience >= float(prior.get("salience_threshold", np.inf))
     if apply_quality:
-        geometry_keep = quality >= float(prior.get("quality_threshold", 0.0))
-        salience_keep = salience >= float(prior.get("salience_threshold", np.inf))
-        keep = geometry_keep | salience_keep
+        keep = _acceptance_mask(quality, salience, prior)
     else:
-        geometry_keep = quality >= float(prior.get("quality_threshold", 0.0))
-        salience_keep = salience >= float(prior.get("salience_threshold", np.inf))
         keep = np.ones(len(quality), dtype=bool)
     labels = np.zeros(mask.shape, dtype=np.int32)
     accepted_regions = [region for region, accepted in zip(kept_regions, keep)

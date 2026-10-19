@@ -1,11 +1,11 @@
-"""Few-shot Otsu instance detector with support-conditioned split and merge.
+"""Few-shot Otsu instance detector with support-conditioned region merging.
 
 This experimental pipeline leaves ``odfund/episodes.py`` unchanged.  It uses
 the same frozen features, support draws, and pyramid prototype, but replaces the
 fixed peak boxes with:
 
-    raw score -> per-image Otsu mask -> selective watershed split
-              -> support-shape fragment merge -> variable box
+    raw score -> per-image Otsu mask -> connected regions
+              -> support-shape region merge -> corrected box -> acceptance
 
 All geometric templates, mask-to-box corrections, mode separation, and the
 candidate-quality cutoff come exclusively from the annotated support objects.
@@ -32,10 +32,14 @@ import torch
 from odfund import paths
 from odfund.detector.decode import fit_otsu_instance_prior, prior_record, select_otsu_classes
 from odfund.detector.metrics import evaluate_otsu_instances, support_min_dist
-from odfund.detector.prototypes import area_to_core, patch_labels, pyramid_prototype, whitened_pyramid_prototype
+from odfund.detector.prototypes import (
+    area_to_core, logistic_pyramid_prototype, patch_labels, pyramid_prototype,
+    whitened_pyramid_prototype,
+)
 from odfund.encoders.backbones import MODEL_ID, MODES, RADIO_ROOT, RADIO_VERSION, descriptors
 from odfund.episodes import (
-    ENCODERS, _config_argv, ensure_feature_cache, paired, summarise,
+    ENCODERS, SHOT_UNITS, _config_argv, draw_episode, ensure_feature_cache,
+    paired, summarise,
 )
 
 METRICS = ("f1", "recall", "precision", "point_f1", "point_recall",
@@ -50,7 +54,7 @@ def run_encoder(cache: Path, shots, seeds, h5_path: Path, *,
                 quality_threshold_scale=1.0,
                 salience_recall_quantile=None,
                 modes=MODES, prototype_kind="cosine", shrinkage=0.15,
-                otsu_classes="2",
+                otsu_classes="2", decoder=None, shot_unit="images",
                 verbose=True) -> dict:
     """Run every support episode for one cached encoder."""
     from odfund.data.h5 import PineappleH5
@@ -71,23 +75,14 @@ def run_encoder(cache: Path, shots, seeds, h5_path: Path, *,
     # Resolve every episode first. Only the support rows they actually touch
     # are turned into descriptors, which keeps the wide adaptor readouts from
     # materialising the whole train split in float32.
-    episodes = {}
-    for shot in shots:
-        for seed in range(seeds):
-            rng = np.random.default_rng(seed)
-            blocks = rng.permutation(np.unique(train_block))[:shot]
-            episodes[(shot, seed)] = np.array([
-                rng.choice(np.nonzero(train_block == capture_block)[0])
-                for capture_block in blocks
-            ])
-    required = np.unique(np.concatenate(list(episodes.values())))
+    box_counts = [len(boxes) for boxes in btr]
+    episodes = {(shot, seed): draw_episode(train_block, box_counts, shot, seed,
+                                           shot_unit)
+                for shot in shots for seed in range(seeds)}
+    required = np.unique([position for picks in episodes.values()
+                          for position, _ in picks])
     required_lookup = {int(position): index
                        for index, position in enumerate(required)}
-
-    labels = [np.stack([
-        patch_labels(btr[int(position)], grid, core=area_to_core(area))
-        for position in required
-    ]) for area in areas]
     query_shape = (len(rva), grid, grid)
     output = {mode: {str(shot): [] for shot in shots} for mode in modes}
     started = time.time()
@@ -98,14 +93,21 @@ def run_encoder(cache: Path, shots, seeds, h5_path: Path, *,
 
         for shot in shots:
             for seed in range(seeds):
-                pick_global = episodes[(shot, seed)]
-                pick = np.array([required_lookup[int(x)] for x in pick_global])
-                support_boxes = [btr[int(index)] for index in pick_global]
+                picks = episodes[(shot, seed)]
+                pick = np.array([required_lookup[int(x)] for x, _ in picks])
+                # Unannotated objects of a partially used image stay
+                # background: the detector sees only the annotated boxes.
+                support_boxes = [np.asarray(btr[int(x)])[kept]
+                                 for x, kept in picks]
                 min_dist = support_min_dist(support_boxes, grid)
                 flat = support_desc[pick].flatten(0, 2).numpy()
-                ladder = [label[pick].ravel() for label in labels]
+                ladder = [np.concatenate([
+                    patch_labels(boxes, grid, core=area_to_core(area)).ravel()
+                    for boxes in support_boxes]) for area in areas]
                 if prototype_kind == "whitened":
                     proto = whitened_pyramid_prototype(flat, ladder, shrinkage)
+                elif prototype_kind == "logistic":
+                    proto = logistic_pyramid_prototype(flat, ladder)
                 else:
                     proto = pyramid_prototype(flat, ladder)
                 if proto is None:
@@ -114,7 +116,8 @@ def run_encoder(cache: Path, shots, seeds, h5_path: Path, *,
                     (flat @ proto).reshape(len(pick), grid, grid))
                 fit_kwargs = dict(
                     quality_threshold_scale=quality_threshold_scale,
-                    salience_recall_quantile=salience_recall_quantile)
+                    salience_recall_quantile=salience_recall_quantile,
+                    **(decoder or {}))
                 if otsu_classes == "auto":
                     _, prior, support_f1_by_classes = select_otsu_classes(
                         support_scores, support_boxes, min_dist, **fit_kwargs)
@@ -128,6 +131,9 @@ def run_encoder(cache: Path, shots, seeds, h5_path: Path, *,
                 result = evaluate_otsu_instances(
                     query_scores, bva, prior, iou_threshold)
                 result.update(seed=seed, shot=shot, min_dist=int(min_dist),
+                              shot_unit=shot_unit,
+                              n_support_images=len(picks),
+                              n_exemplars=int(sum(len(b) for b in support_boxes)),
                               n_classes=int(prior["n_classes"]),
                               support_iou_f1_by_classes=support_f1_by_classes,
                               otsu="per-image exact threshold",
@@ -178,10 +184,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
               "e.g. 0.15 retains geometrically rejected but strong small masks"))
     parser.add_argument("--modalities", nargs="+", choices=MODES,
                         default=list(MODES))
-    parser.add_argument("--prototype", choices=("cosine", "whitened"),
+    parser.add_argument("--prototype", choices=("cosine", "whitened", "logistic"),
                         default="cosine",
                         help="whitened replaces the cosine margin with the "
-                             "support Fisher direction")
+                             "support Fisher direction; logistic is the "
+                             "linear-probe control")
+    parser.add_argument("--shot-unit", choices=SHOT_UNITS, default="images",
+                        help="what K counts: support images (published) or "
+                             "annotated object instances")
+    parser.add_argument("--split", action=argparse.BooleanOptionalAction, default=False,
+                        help="watershed split of connected foreground (not part of the "
+                             "method; --split for the decoder ablation)")
+    parser.add_argument("--no-merge", dest="merge", action="store_false",
+                        help="ablation: no support-shape fragment merge")
+    parser.add_argument("--no-box-correction", dest="box_correction",
+                        action="store_false",
+                        help="ablation: use the raw activation box")
+    parser.add_argument("--acceptance", choices=("full", "quality", "none"),
+                        default="full",
+                        help="ablation: candidate filter (full = geometry "
+                             "quality or salience fallback)")
     parser.add_argument("--shrinkage", default="auto",
                         help="identity weight when shrinking the support "
                              "token covariance; 'auto' scales it by the "
@@ -247,13 +269,17 @@ def main() -> None:
             salience_recall_quantile=args.salience_recall_quantile,
             modes=args.modalities, prototype_kind=args.prototype,
             shrinkage=args.shrinkage, otsu_classes=args.otsu_classes,
-            query_split=args.query_split)
+            decoder=dict(split=args.split, merge=args.merge,
+                         box_correction=args.box_correction,
+                         acceptance=args.acceptance),
+            shot_unit=args.shot_unit, query_split=args.query_split)
 
     document = {
         "pipeline": ("pyramid prototype + per-image exact Otsu mask + "
-                     "support-conditioned watershed split and fragment merge"),
+                     "connected regions + support-conditioned region merge"),
         "seeds": args.seeds,
         "shots": args.shots,
+        "shot_unit": args.shot_unit,
         "areas": args.areas,
         "query_split": args.query_split,
         "modalities": args.modalities,
@@ -270,7 +296,8 @@ def main() -> None:
         "decoder": {
             "connectivity": 8,
             "split": ("score modes separated by the median support-box side; "
-                      "marker-controlled watershed within connected foreground"),
+                      "marker-controlled watershed within connected foreground"
+                      if args.split else "none: 8-connected Otsu components"),
             "merge": ("join regions only when their union is closer to a support "
                       "activation shape than either region alone"),
             "box": ("activation bounds corrected by the nearest support object's "
@@ -279,6 +306,9 @@ def main() -> None:
             "quality_threshold_scale": args.quality_threshold_scale,
             "salience_recall_quantile": args.salience_recall_quantile,
             "query_threshold": "exact Otsu threshold computed independently per image",
+            "enabled": {"split": args.split, "merge": args.merge,
+                        "box_correction": args.box_correction,
+                        "acceptance": args.acceptance},
         },
         "matching": {
             "iou_threshold": args.iou_threshold,

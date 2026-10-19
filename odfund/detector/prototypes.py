@@ -149,6 +149,35 @@ def whitened_prototype(flat, ls, shrinkage="auto"):
     return (direction / (np.linalg.norm(direction) + 1e-9)).astype(np.float32)
 
 
+def logistic_prototype(flat, ls, c=1.0):
+    """Linear-probe direction: a class-balanced logistic regression on tokens.
+
+    The ablation's "standard readout" control.  It sees exactly the tokens and
+    labels the whitened prototype sees, but fits its direction by iterative
+    maximum likelihood rather than in closed form.  The intercept is dropped:
+    Otsu is invariant to a shift of the score field.
+    """
+    from sklearn.linear_model import LogisticRegression
+
+    pos, neg = flat[ls == 1], flat[ls == 0]
+    if len(pos) < 2 or len(neg) < 2:
+        return None
+    x = np.concatenate([pos, neg]).astype(np.float32)
+    y = np.r_[np.ones(len(pos)), np.zeros(len(neg))]
+    probe = LogisticRegression(C=c, class_weight="balanced", max_iter=2000)
+    direction = probe.fit(x, y).coef_[0]
+    return (direction / (np.linalg.norm(direction) + 1e-9)).astype(np.float32)
+
+
+def logistic_pyramid_prototype(flat, label_list, c=1.0):
+    """`pyramid_prototype` over the same radius ladder, with a linear probe."""
+    ps = [p for ls in label_list
+          if (p := logistic_prototype(flat, ls, c)) is not None]
+    if not ps:
+        return None
+    return np.mean([p / (np.linalg.norm(p) + 1e-9) for p in ps], axis=0)
+
+
 def whitened_pyramid_prototype(flat, label_list, shrinkage="auto"):
     """`pyramid_prototype` over the same radius ladder, whitened per radius.
 

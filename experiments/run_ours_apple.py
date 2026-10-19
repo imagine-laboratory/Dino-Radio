@@ -24,10 +24,13 @@ import torch.nn.functional as F
 
 from odfund.detector.decode import fit_otsu_instance_prior, select_otsu_classes
 from odfund.detector.metrics import evaluate_otsu_instances, support_min_dist
-from odfund.detector.prototypes import area_to_core, patch_labels, pyramid_prototype, whitened_pyramid_prototype
+from odfund.detector.prototypes import (
+    area_to_core, logistic_pyramid_prototype, patch_labels, pyramid_prototype,
+    whitened_pyramid_prototype,
+)
 from odfund.encoders.backbones import MODES, build_feature_cache
 from odfund.episodes import (
-    ENCODERS, _config_argv, paired, summarise,
+    ENCODERS, SHOT_UNITS, _config_argv, draw_episode, paired, summarise,
 )
 from odfund.detector.decode import prior_record
 
@@ -44,22 +47,6 @@ def _descriptors(rgb: torch.Tensor, depth: torch.Tensor, mode: str) -> torch.Ten
     if mode == "depth":
         return depth
     return F.normalize(torch.cat((rgb, depth), dim=-1), dim=-1)
-
-
-def _episode_picks(train_blocks: np.ndarray, shots: list[int], seeds: int) -> dict:
-    unique = np.unique(train_blocks)
-    if max(shots) > len(unique):
-        raise ValueError(f"requested {max(shots)} shots, only {len(unique)} captures")
-    output = {}
-    for shot in shots:
-        for seed in range(seeds):
-            rng = np.random.default_rng(seed)
-            blocks = rng.permutation(unique)[:shot]
-            output[(shot, seed)] = np.asarray([
-                rng.choice(np.nonzero(train_blocks == block)[0])
-                for block in blocks
-            ], dtype=np.int64)
-    return output
 
 
 def _ensure_cache(name: str, args: argparse.Namespace) -> Path:
@@ -116,15 +103,17 @@ def run_encoder(cache: Path, args: argparse.Namespace) -> dict:
     train_blocks = np.asarray([
         all_blocks[train.indices[index]] for index in train_rows
     ])
-    episodes = _episode_picks(train_blocks, args.shots, args.seeds)
-    required = np.unique(np.concatenate(list(episodes.values())))
+    unique = np.unique(train_blocks)
+    if args.shot_unit == "images" and max(args.shots) > len(unique):
+        raise ValueError(f"requested {max(args.shots)} shots, only {len(unique)} captures")
+    box_counts = [len(boxes) for boxes in btr]
+    episodes = {(shot, seed): draw_episode(train_blocks, box_counts, shot, seed,
+                                           args.shot_unit)
+                for shot in args.shots for seed in range(args.seeds)}
+    required = np.unique([position for picks in episodes.values()
+                          for position, _ in picks])
     required_lookup = {int(position): index
                        for index, position in enumerate(required)}
-
-    labels = [np.stack([
-        patch_labels(btr[position], grid, core=area_to_core(area))
-        for position in required
-    ]) for area in args.areas]
     output = {mode: {str(shot): [] for shot in args.shots}
               for mode in args.modalities}
     started = time.time()
@@ -137,15 +126,19 @@ def run_encoder(cache: Path, args: argparse.Namespace) -> dict:
 
         for shot in args.shots:
             for seed in range(args.seeds):
-                pick_global = episodes[(shot, seed)]
-                pick = np.asarray([required_lookup[int(x)] for x in pick_global])
-                support_boxes = [btr[int(index)] for index in pick_global]
+                picks = episodes[(shot, seed)]
+                pick = np.asarray([required_lookup[int(x)] for x, _ in picks])
+                support_boxes = [np.asarray(btr[int(x)])[kept] for x, kept in picks]
                 min_dist = support_min_dist(support_boxes, grid)
                 flat = support_desc[pick].flatten(0, 2).numpy()
-                ladder = [label[pick].ravel() for label in labels]
+                ladder = [np.concatenate([
+                    patch_labels(boxes, grid, core=area_to_core(area)).ravel()
+                    for boxes in support_boxes]) for area in args.areas]
                 if args.prototype == "whitened":
                     prototype = whitened_pyramid_prototype(
                         flat, ladder, args.shrinkage)
+                elif args.prototype == "logistic":
+                    prototype = logistic_pyramid_prototype(flat, ladder)
                 else:
                     prototype = pyramid_prototype(flat, ladder)
                 if prototype is None:
@@ -154,7 +147,10 @@ def run_encoder(cache: Path, args: argparse.Namespace) -> dict:
                     (flat @ prototype).reshape(len(pick), grid, grid))
                 fit_kwargs = dict(
                     quality_threshold_scale=args.quality_threshold_scale,
-                    salience_recall_quantile=args.salience_recall_quantile)
+                    salience_recall_quantile=args.salience_recall_quantile,
+                    split=args.split, merge=args.merge,
+                    box_correction=args.box_correction,
+                    acceptance=args.acceptance)
                 if args.otsu_classes == "auto":
                     _, prior, support_f1_by_classes = select_otsu_classes(
                         support_scores, support_boxes, min_dist, **fit_kwargs)
@@ -169,7 +165,8 @@ def run_encoder(cache: Path, args: argparse.Namespace) -> dict:
                     query_scores, bquery, prior, args.iou_threshold)
                 result.update(
                     seed=seed, shot=shot, min_dist=int(min_dist),
-                    n_support_images=shot,
+                    shot_unit=args.shot_unit,
+                    n_support_images=len(picks),
                     n_exemplars=int(sum(len(x) for x in support_boxes)),
                     n_classes=int(prior["n_classes"]),
                     support_iou_f1_by_classes=support_f1_by_classes,
@@ -215,10 +212,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--iou-threshold", type=float, default=0.5)
     parser.add_argument("--quality-threshold-scale", type=float, default=1.0)
     parser.add_argument("--salience-recall-quantile", type=float, default=0.15)
-    parser.add_argument("--prototype", choices=("cosine", "whitened"),
+    parser.add_argument("--prototype", choices=("cosine", "whitened", "logistic"),
                         default="cosine",
                         help="whitened replaces the cosine margin with the "
-                             "support Fisher direction")
+                             "support Fisher direction; logistic is the "
+                             "linear-probe control")
+    parser.add_argument("--shot-unit", choices=SHOT_UNITS, default="images",
+                        help="what K counts: support images (published) or "
+                             "annotated object instances")
+    parser.add_argument("--split", action=argparse.BooleanOptionalAction, default=False,
+                        help="watershed split of connected foreground (not part of the "
+                             "method; --split for the decoder ablation)")
+    parser.add_argument("--no-merge", dest="merge", action="store_false",
+                        help="ablation: no support-shape fragment merge")
+    parser.add_argument("--no-box-correction", dest="box_correction",
+                        action="store_false",
+                        help="ablation: use the raw activation box")
+    parser.add_argument("--acceptance", choices=("full", "quality", "none"),
+                        default="full",
+                        help="ablation: candidate filter (full = geometry "
+                             "quality or salience fallback)")
     parser.add_argument("--shrinkage", default="auto",
                         help="identity weight when shrinking the support "
                              "token covariance; 'auto' scales it by the "
@@ -290,6 +303,9 @@ def main() -> None:
             "shrinkage": (args.shrinkage
                           if args.prototype == "whitened" else None),
         },
+        "decoder_enabled": {"split": args.split, "merge": args.merge,
+                            "box_correction": args.box_correction,
+                            "acceptance": args.acceptance},
         "otsu_classes": {
             "requested": args.otsu_classes,
             "criterion": ("support IoU F1, smallest count on ties"
@@ -300,6 +316,7 @@ def main() -> None:
         "validation_tuning": False,
         "selection": "one crop from each sampled source photograph",
         "shots": args.shots,
+        "shot_unit": args.shot_unit,
         "seeds": args.seeds,
         "areas": args.areas,
         "modalities": args.modalities,

@@ -56,7 +56,53 @@ ENCODERS = {
                     "AM-RADIO + SigLIP", 512, "radio", "siglip", 16),
     "radiodino": ("fewshot_512_radio_dinov2.pt",
                   "AM-RADIO + DINOv2", 512, "radio", "dino_v2", 16),
+    # Not a foundation model: the ablation's control for how much of the
+    # result the frozen VFM itself carries.
+    "resnet50": ("fewshot_512_resnet50.pt", "ResNet-50 (IN-1k)", 512,
+                 "resnet50", None, 16),
 }
+
+
+SHOT_UNITS = ("images", "instances")
+
+
+def draw_episode(blocks: np.ndarray, box_counts, shot: int, seed: int,
+                 unit: str = "images") -> list[tuple[int, np.ndarray]]:
+    """-> [(train position, indices of its boxes that are annotated), ...].
+
+    ``unit="images"`` is the published protocol: ``shot`` images, one from
+    each of ``shot`` seeded capture blocks, every box annotated.
+
+    ``unit="instances"`` makes ``shot`` the number of annotated objects.
+    Images are drawn in the identical seeded order -- so a seed's first m
+    images are the same under either unit -- and taken whole until the next
+    one would overshoot; that image contributes a seeded random subset of its
+    boxes and its other objects stay unlabelled, as in the standard K-instance
+    few-shot protocol.  Images without a box are skipped.
+    """
+    if unit not in SHOT_UNITS:
+        raise ValueError(f"unit must be one of {SHOT_UNITS}")
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(np.unique(blocks))
+    if unit == "images":
+        return [(int(position), np.arange(int(box_counts[position])))
+                for position in (rng.choice(np.nonzero(blocks == block)[0])
+                                 for block in order[:shot])]
+    picks, total = [], 0
+    for block in order:
+        position = int(rng.choice(np.nonzero(blocks == block)[0]))
+        count = int(box_counts[position])
+        if count == 0:
+            continue
+        take = min(count, shot - total)
+        kept = (np.arange(count) if take == count
+                else np.sort(rng.choice(count, size=take, replace=False)))
+        picks.append((position, kept))
+        total += take
+        if total == shot:
+            return picks
+    raise ValueError(f"{shot} instances requested but the train split holds "
+                     f"only {total} across its capture blocks")
 
 
 def ensure_feature_cache(name: str, args: argparse.Namespace) -> Path:
