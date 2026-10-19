@@ -32,7 +32,6 @@ geco2:
   root: ${geco2_root}
   checkpoint: ${geco2_checkpoint}
   device: cuda:0
-  relative_threshold: 0.33
-  nms_iou: 0.5
+  scale_rule: exemplar80   # GeCo2's release rule: mean exemplar scaled to 80 px
   work_dir: reports/phenobench_sota_rgb/geco2
-  out: reports/phenobench_sota_rgb/geco2.json
+  out: reports/results/baselines/geco2/phenobench_rgb.json

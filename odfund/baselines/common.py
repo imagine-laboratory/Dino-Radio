@@ -99,11 +99,17 @@ def _record(dataset, local_index: int, image_path: Path, block: int | None) -> d
 def prepare_manifest(h5_path: Path, export_dir: Path, manifest_path: Path,
                      shots: list[int], seeds: int, query_split: str = "val",
                      image_size: int = 544, modality: str = "rgb",
-                     class_name: str = "pineapple") -> dict:
-    """Create paired support draws and export the requested three-channel input."""
+                     class_name: str = "pineapple",
+                     shot_unit: str = "images") -> dict:
+    """Create paired support draws and export the requested three-channel input.
+
+    ``shot_unit`` decides what K counts (see ``odfund.episodes.draw_episode``);
+    each episode lists, per support image, which of its boxes are annotated.
+    """
     import h5py
 
-    from odfund.data.h5 import PineappleH5
+    from odfund.data.h5 import PineappleH5, crop_boxes
+    from odfund.episodes import draw_episode
 
     h5_path = Path(h5_path).resolve()
     export_dir = Path(export_dir).resolve()
@@ -128,28 +134,43 @@ def prepare_manifest(h5_path: Path, export_dir: Path, manifest_path: Path,
                   if query._has_labels[query.indices[i]]]
     with h5py.File(h5_path, "r") as h5:
         block = h5["block"][:]
+        all_boxes = h5["boxes"][:]
     train_blocks = np.asarray([block[train.indices[i]] for i in train_rows])
     unique_blocks = np.unique(train_blocks)
-    if max(shots) > len(unique_blocks):
+    if shot_unit == "images" and max(shots) > len(unique_blocks):
         raise ValueError(
             f"requested {max(shots)} shots but train has only "
             f"{len(unique_blocks)} annotated capture blocks")
+    # Boxes that survive the deterministic centre crop, in dataset order --
+    # what the detector's feature cache holds for the same images.
+    side, x0 = train.src_h, (train.src_w - train.src_h) // 2
+    box_counts = []
+    for local in train_rows:
+        row = int(train.indices[local])
+        start = int(train._box_start[row])
+        boxes = all_boxes[start:start + int(train._box_count[row])]
+        box_counts.append(len(crop_boxes(np.asarray(boxes), x0, 0, side,
+                                         train.src_w, train.src_h)))
 
     episodes = []
     required_train_positions: set[int] = set()
     for shot in shots:
         for seed in range(seeds):
-            # This is byte-for-byte the selection rule in odfund/episodes.py.
-            rng = np.random.default_rng(seed)
-            chosen_blocks = rng.permutation(unique_blocks)[:shot]
-            positions = [int(rng.choice(np.nonzero(train_blocks == b)[0]))
-                         for b in chosen_blocks]
+            try:
+                picks = draw_episode(train_blocks, box_counts, shot, seed, shot_unit)
+            except ValueError as exc:  # this seed cannot reach K objects
+                print(f"skipping K={shot} seed {seed}: {exc}", flush=True)
+                continue
+            positions = [position for position, _ in picks]
             required_train_positions.update(positions)
             episodes.append({
-                "id": f"k{shot:02d}_seed{seed:02d}",
+                "id": (f"k{shot:02d}_seed{seed:02d}" if shot_unit == "images"
+                       else f"n{shot:03d}_seed{seed:02d}"),
                 "shot": int(shot),
+                "shot_unit": shot_unit,
                 "seed": int(seed),
                 "support_positions": positions,
+                "support_boxes_kept": [kept.tolist() for _, kept in picks],
                 "support_h5_indices": [int(train.indices[train_rows[p]])
                                        for p in positions],
             })
@@ -187,8 +208,7 @@ def prepare_manifest(h5_path: Path, export_dir: Path, manifest_path: Path,
         episode["support_indices"] = [
             position_to_manifest_index[p] for p in episode.pop("support_positions")]
         episode["n_exemplars"] = int(sum(
-            len(support[i]["boxes_cxcywh_norm"])
-            for i in episode["support_indices"]))
+            len(kept) for kept in episode["support_boxes_kept"]))
 
     manifest = {
         "format_version": 1,
@@ -199,6 +219,7 @@ def prepare_manifest(h5_path: Path, export_dir: Path, manifest_path: Path,
         "query_split": query_split,
         "image_size": int(image_size),
         "shots": [int(s) for s in shots],
+        "shot_unit": shot_unit,
         "seeds": int(seeds),
         "selection": ("one annotated image from each independently sampled "
                       "capture block; RNG is reset for every (shot, seed)"),
@@ -302,6 +323,48 @@ def evaluate_predictions(predictions: list[dict], queries: list[dict],
         "n_predictions": int(sum(
             len(row["boxes_cxcywh_norm"]) for row in predictions)),
     }
+
+
+def best_cutoff(scored, truth_list, iou_threshold):
+    """Score cutoff maximising IoU F1, found in one greedy pass.
+
+    Detections are visited in descending score order and each takes the best
+    unmatched ground truth it overlaps (the matching AP uses), so the true
+    positives at every cutoff come from one cumulative sum.  Only the choice
+    of cutoff uses this; the reported F1 at that cutoff is recomputed with the
+    one-to-one bipartite matching every method is scored with.
+    """
+    from odfund.detector.geometry import box_iou
+
+    records, n_truth = [], 0
+    for (boxes, score), truth in zip(scored, truth_list):
+        n_truth += len(truth)
+        order = np.argsort(-score, kind="mergesort")
+        iou = (box_iou(boxes[order], truth) if len(boxes) and len(truth)
+               else np.zeros((len(boxes), len(truth))))
+        taken = np.zeros(len(truth), dtype=bool)
+        for i, index in enumerate(order):
+            hit = False
+            if len(truth):
+                candidates = np.where(~taken, iou[i], -1.0)
+                j = int(np.argmax(candidates))
+                if candidates[j] >= iou_threshold:
+                    taken[j] = hit = True
+            records.append((float(score[index]), hit))
+    if not records:
+        return 0.0, 0.0, 0.0
+    records.sort(key=lambda r: -r[0])
+    values = np.asarray([r[0] for r in records])
+    hits = np.cumsum([r[1] for r in records])
+    count = np.arange(1, len(records) + 1)
+    # A cutoff can only sit at the last copy of a tied score.
+    last = np.r_[values[1:] != values[:-1], True]
+    precision = hits / count
+    recall = hits / max(n_truth, 1)
+    f1 = 2 * precision * recall / np.maximum(precision + recall, 1e-9)
+    f1 = np.where(last, f1, -1.0)
+    best = int(np.argmax(f1))
+    return float(f1[best]), float(precision[best]), float(values[best])
 
 
 def summarise(per_seed: dict, shots: list[int]) -> dict:

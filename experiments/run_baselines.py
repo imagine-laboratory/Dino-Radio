@@ -40,21 +40,19 @@ def _run(command: list[str]) -> None:
 
 
 def _method_command(name: str, cfg: dict, args: argparse.Namespace) -> list[str]:
-    common = [
-        "--manifest", str(_absolute(cfg["manifest"])),
-        "--iou-threshold", str(cfg.get("iou_threshold", 0.5)),
-    ]
+    common = ["--manifest", str(_absolute(cfg["manifest"]))]
     section = cfg[name]
     python = _absolute(section["python"])
     if not python.exists():
         raise FileNotFoundError(
             f"{name} Python does not exist: {python}. Run the setup commands "
-            "in docs/fewshot_sota_baselines.md first.")
+            "in docs/baselines.md first.")
     if name == "pet_dino":
         root = _absolute(section["root"])
         command = [
-            str(python), str(REPO_ROOT / "scripts/fewshot_pet_dino.py"),
+            str(python), "-m", "odfund.baselines.pet_dino",
             *common,
+            "--iou-threshold", str(cfg.get("iou_threshold", 0.5)),
             "--pet-root", str(root),
             "--config", str(_absolute(section["config"])),
             "--checkpoint", str(_absolute(section["checkpoint"])),
@@ -62,29 +60,26 @@ def _method_command(name: str, cfg: dict, args: argparse.Namespace) -> list[str]
             "--work-dir", str(_absolute(section["work_dir"])),
             "--out", str(_absolute(section["out"])),
             "--device", str(section.get("device", "cuda:0")),
-            "--score-threshold", str(section.get("score_threshold", 0.3)),
             "--repository-commit", _commit(root),
         ]
     elif name == "geco2":
         root = _absolute(section["root"])
         command = [
-            str(python), str(REPO_ROOT / "scripts/fewshot_geco2.py"),
+            str(python), "-m", "odfund.baselines.geco2",
             *common,
             "--geco-root", str(root),
             "--checkpoint", str(_absolute(section["checkpoint"])),
             "--work-dir", str(_absolute(section["work_dir"])),
             "--out", str(_absolute(section["out"])),
             "--device", str(section.get("device", "cuda:0")),
-            "--relative-threshold", str(section.get("relative_threshold", 0.33)),
-            "--nms-iou", str(section.get("nms_iou", 0.5)),
+            # GeCo2's release rule: each image rescaled so the mean exemplar is 80 px
+            "--scale-rule", str(section.get("scale_rule", "exemplar80")),
             "--repository-commit", _commit(root),
         ]
     else:
         raise ValueError(name)
     if args.max_episodes is not None:
         command += ["--max-episodes", str(args.max_episodes)]
-    if args.max_queries is not None:
-        command += ["--max-queries", str(args.max_queries)]
     return command
 
 
@@ -119,8 +114,6 @@ def main() -> None:
     parser.add_argument("--skip-prepare", action="store_true")
     parser.add_argument("--max-episodes", type=int,
                         help="debug only: process at most this many episodes")
-    parser.add_argument("--max-queries", type=int,
-                        help="debug only: process this many unfinished queries per episode")
     args = parser.parse_args()
     cfg = load_yaml(args.config)
     methods = args.methods or list(cfg.get("methods", ["pet_dino", "geco2"]))

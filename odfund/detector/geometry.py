@@ -146,3 +146,41 @@ def _prf(tp: int, fp: int, fn: int) -> tuple[float, float, float]:
     precision = tp / max(tp + fp, 1)
     f1 = 2 * recall * precision / max(recall + precision, 1e-9)
     return recall, precision, f1
+
+
+def average_precision(boxes_list, confidence_list, truth_list,
+                      iou_threshold: float = 0.5, max_dets: int = 100) -> float:
+    """Single-class COCO-style AP at one IoU threshold (101-point, maxDets)."""
+    records, n_truth = [], 0
+    for boxes, confidence, truth in zip(boxes_list, confidence_list, truth_list):
+        boxes = np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+        confidence = np.asarray(confidence, dtype=np.float64).reshape(-1)
+        truth = np.asarray(truth, dtype=np.float32).reshape(-1, 4)
+        n_truth += len(truth)
+        order = np.argsort(-confidence, kind="mergesort")[:max_dets]
+        boxes, confidence = boxes[order], confidence[order]
+        iou = (box_iou(boxes, truth) if len(boxes) and len(truth)
+               else np.zeros((len(boxes), len(truth))))
+        taken = np.zeros(len(truth), dtype=bool)
+        for i in range(len(boxes)):
+            best, best_j = min(iou_threshold, 1 - 1e-10), -1
+            for j in range(len(truth)):
+                if not taken[j] and iou[i, j] >= best:
+                    best, best_j = iou[i, j], j
+            if best_j >= 0:
+                taken[best_j] = True
+            records.append((confidence[i], best_j >= 0))
+    if n_truth == 0:
+        return float("nan")
+    if not records:
+        return 0.0
+    records.sort(key=lambda r: -r[0])
+    hit = np.asarray([r[1] for r in records], dtype=np.float64)
+    tp, fp = np.cumsum(hit), np.cumsum(1 - hit)
+    recall = tp / n_truth
+    precision = tp / np.maximum(tp + fp, 1e-12)
+    for i in range(len(precision) - 1, 0, -1):
+        precision[i - 1] = max(precision[i - 1], precision[i])
+    index = np.searchsorted(recall, np.linspace(0, 1, 101), side="left")
+    return float(np.mean([precision[i] if i < len(precision) else 0.0
+                          for i in index]))
