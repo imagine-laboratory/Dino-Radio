@@ -4,21 +4,20 @@
 # withholds its test annotations.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+R=reports/results
 
-ours () {
-    local suffix="$1"; shift
-    local target="reports/phenobench_otsu${suffix}.json"
-    if [ -f "$target" ]; then echo "== ours${suffix} already done"; return 0; fi
-    echo "== ours${suffix} ($*)  $(date -Is)"
+ours () {  # ours <encoder>
+    local target="$R/ours/phenobench/$1.json"
+    if [ -f "$target" ]; then echo "== $1 already done"; return 0; fi
+    mkdir -p "$(dirname "$target")"
+    echo "== ours $1  $(date -Is)"
     python -u experiments/run_ours.py --config configs/phenobench/ours.yaml \
-        --encoders "$@" --out "$target" || echo "!! ours${suffix} FAILED; continuing"
+        --encoders "$1" --out "$target" || echo "!! ours $1 FAILED; continuing"
 }
 
-ours ""             dinov2 radio
-ours "_radiodino"   radiodino
-ours "_radioclip"   radioclip
-ours "_radiosiglip" radiosiglip
-ours "_radiosam"    radiosam
+ours dinov2
+ours radio
+ours resnet50
 
 for mod in rgb depth; do
     echo "### baselines: $mod  $(date -Is)"

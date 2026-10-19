@@ -34,6 +34,7 @@ env/
 !/reports/per_seed_csv/all_per_seed.csv
 !/reports/per_seed_csv/ours_per_seed.csv
 !/reports/per_seed_csv/baselines_per_seed.csv
+!/reports/per_seed_csv/pet_dino_runs.csv
 
 # Working copy of everything the WACV restructure removed. Delete once the
 # reproduction has been verified on a second machine.

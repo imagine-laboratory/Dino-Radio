@@ -23,11 +23,12 @@ INK, INK2, MUTED = "#0b0b0b", "#52514e", "#8b8a85"
 GRID = "#e4e3df"
 
 SHOTS = [1, 2, 4, 10, 20, 40]
-SPACE_LABEL = {
-    "dinov2": "DINOv2-B", "radio": "AM-RADIO",
-    "radiodino": r"RADIO$\rightarrow$DINOv2", "radioclip": r"RADIO$\rightarrow$CLIP",
-    "radiosiglip": r"RADIO$\rightarrow$SigLIP", "radiosam": r"RADIO$\rightarrow$SAM",
-}
+# Decoder ablation (Figure 5): each stage of the instance decoder added in turn.
+DECODER_STAGES = [("1. Otsu binarization, connected regions", "dinov2:ladder0_cc_rawbox"),
+                  ("2. + disconnected regions merged", "dinov2:ladder1_merge"),
+                  ("3. + size correction, centre offset", "dinov2:ladder2_box_correction"),
+                  ("4. + geometry acceptance threshold", "dinov2:ladder3_quality_filter"),
+                  ("5. + prominent score peak", "dinov2")]
 
 
 def load(path: Path) -> list[dict]:
@@ -495,27 +496,6 @@ def figure_mae_gap(rows, out: Path) -> None:
     print(f"  wrote {out}")
 
 
-def figure_spaces(rows, out: Path) -> None:
-    """The six frozen readout spaces, RGB, on the same axes."""
-    figure, ax = plt.subplots(figsize=(3.35, 2.35))
-    order = ["dinov2", "radio", "radiodino", "radioclip", "radiosiglip", "radiosam"]
-    colours = [BLUE, ORANGE, AQUA, YELLOW, MAGENTA, GREEN]
-    for variant, colour in zip(order, colours):
-        mean, _sd = curve(rows, "pineapple", "test", variant, "rgb")
-        ax.plot(SHOTS, mean, color=colour, linewidth=1.7, marker="o",
-                markersize=3.0, markeredgecolor="white", markeredgewidth=0.6,
-                label=SPACE_LABEL[variant], zorder=3, clip_on=False)
-    style(ax, ylabel="IoU F1")
-    ax.set_ylim(0.25, 0.63)
-    ax.legend(fontsize=6.4, frameon=False, ncol=2, loc="lower right",
-              handlelength=1.4, columnspacing=0.9, labelspacing=0.25,
-              handletextpad=0.5, labelcolor=INK2)
-    figure.tight_layout(pad=0.3)
-    figure.savefig(out, bbox_inches="tight", pad_inches=0.01)
-    plt.close(figure)
-    print(f"  wrote {out}")
-
-
 def figure_datasets(rows, out: Path) -> None:
     """The same comparison on two further benchmarks, at K=4 and K=20."""
     figure, axes = plt.subplots(1, 2, figsize=(3.35, 2.05))
@@ -558,6 +538,68 @@ def figure_datasets(rows, out: Path) -> None:
     print(f"  wrote {out}")
 
 
+def figure_decoder_ablation(rows, out: Path) -> None:
+    """Decoder ablation: one bar per stage, an IoU F1 segment then a MAE segment.
+
+    DINOv2-B, RGB, pineapple test, averaged over K.  Each segment has its own
+    scale (the metrics share no unit), so only segments of the same colour
+    compare across rows; the bar's total length is not a quantity.  The scale
+    maxima and the bar limit are fixed rather than fitted to the rows so the
+    published figure is reproduced exactly; they leave room for every label.
+    """
+    scale, limit, share = {"f1": 0.521, "count_mae": 5.248}, 0.883, (0.5, 0.5)
+    metrics = [("f1", "IoU F1 \u2191", "{:.3f}"), ("count_mae", "MAE \u2193", "{:.2f}")]
+    # the paper's blue and orange, lightened so ink numbers read inside the bars
+    colours = ("#86b6ef", "#f3a485")
+    data = {label: {m: float(np.mean(curve(rows, "pineapple", "test", variant, "rgb", metric=m)[0]))
+                    for m, _t, _f in metrics} for label, variant in DECODER_STAGES}
+    width, left_edge, right_edge = 3.35, 0.565, 0.995
+    figure, ax = plt.subplots(figsize=(width, 0.187 * len(DECODER_STAGES) + 0.2),
+                              gridspec_kw={"left": left_edge, "right": right_edge})
+    n = len(DECODER_STAGES)
+    ax.set_xlim(0, limit)      # set first: label fitting measures data -> display units
+    renderer = figure.canvas.get_renderer()
+    pad = 0.012 * limit
+    for i, (label, _variant) in enumerate(DECODER_STAGES):
+        y, last, left = n - 1 - i, i == n - 1, 0.0
+        for lane, ((metric, _title, fmt), colour) in enumerate(zip(metrics, colours)):
+            value = data[label][metric]
+            w = share[lane] * value / scale[metric]
+            ax.barh(y, w, left=left, height=0.78, color=colour, edgecolor="white",
+                    linewidth=0.8, zorder=2)
+            text = ax.text(left + w - pad, y, fmt.format(value), va="center", ha="right",
+                           fontsize=6.2, color=INK, zorder=3,
+                           fontweight="bold" if last else "normal")
+            # inside the segment unless the rendered number truly overflows it
+            (x0, _), (x1, _), (p0, _) = ax.transData.transform(
+                [(left, y), (left + w, y), (left + pad, y)])
+            slack = (x1 - x0) - text.get_window_extent(renderer).width
+            if slack < 1.0:
+                text.set_x(left + w + pad)
+                text.set_horizontalalignment("left")
+            elif slack < 2 * (p0 - x0):
+                text.set_x(left + w / 2)
+                text.set_horizontalalignment("center")
+            left += w
+    x = 0.0
+    for (_m, title, _f), colour in zip(metrics, colours):
+        ax.scatter([x + 0.012 * limit], [n - 0.05], marker="s", s=12, color=colour,
+                   clip_on=False, zorder=3)
+        ax.text(x + 0.045 * limit, n - 0.05, title, va="center", ha="left", fontsize=7.0, color=INK)
+        x += 0.4 * limit
+    ax.set_ylim(-0.55, n - 0.45)
+    ax.set_yticks(range(n))
+    ax.set_yticklabels([label for label, _v in DECODER_STAGES][::-1], fontsize=6.3, color=INK)
+    ax.get_yticklabels()[0].set_fontweight("bold")
+    ax.set_xticks([])
+    ax.tick_params(axis="y", length=0, pad=3)
+    for side in ax.spines.values():
+        side.set_visible(False)
+    figure.savefig(out, bbox_inches="tight", pad_inches=0.02)
+    plt.close(figure)
+    print(f"  wrote {out}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path,
@@ -583,7 +625,7 @@ def main() -> None:
     figure_mae_bars(rows, args.out_dir / "fig_pineapple_mae_bars.pdf")
     figure_mae_shots(rows, args.out_dir / "fig_pineapple_mae_shots.pdf")
     figure_mae_gap(rows, args.out_dir / "fig_pineapple_mae_gap.pdf")
-    figure_spaces(rows, args.out_dir / "fig_readout_spaces.pdf")
+    figure_decoder_ablation(rows, args.out_dir / "fig_decoder_ablation.pdf")
     figure_datasets(rows, args.out_dir / "fig_other_datasets.pdf")
     for name in ("fig_pineapple_main", "fig_readout_spaces", "fig_other_datasets"):
         figure_main.__doc__  # keep linters quiet about unused imports

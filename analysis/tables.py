@@ -18,7 +18,8 @@ def cell(rows, dataset, variant, modality, shot, metric="f1", split="test",
     v = [float(r[metric]) for r in rows if r["dataset"] == dataset
          and r["query_split"] == split and r["variant"] == variant
          and r["modality"] == modality and int(r["shot"]) == shot
-         and (depth_source is None or r["depth_source"] == depth_source)
+         and (depth_source is None or modality == "rgb"
+              or r["depth_source"] == depth_source)
          and r[metric]]
     if not v:
         return None
@@ -250,22 +251,18 @@ def cross_table(rows, out: Path) -> None:
 
 
 ABLATION = [
-    ("(a)", "cosine", "$C{=}2$", "reports/ablation_pineapple_a_cosine_c2.json"),
-    ("(b)", "cosine", "fitted", "reports/ablation_pineapple_b_cosine_cauto.json"),
-    ("(c)", "whitened", "$C{=}2$", "reports/ablation_pineapple_c_whitened_c2.json"),
-    ("(d)", "whitened", "fitted", "reports/fewshot_multiseed_otsu_test.json"),
-    ("(e)", "whitened$^{\\alpha}$", "fitted",
-     "reports/ablation_pineapple_e_whitened_a015.json"),
+    ("(a)", "cosine", "$C{=}2$", "dinov2:proto_cosine_c2"),
+    ("(b)", "cosine", "fitted", "dinov2:proto_cosine_fitted"),
+    ("(c)", "whitened", "$C{=}2$", "dinov2:proto_whitened_c2"),
+    ("(d)", "whitened", "fitted", "dinov2"),
+    ("(e)", "whitened$^{\\alpha}$", "fitted", "dinov2:proto_alpha015"),
 ]
 
 
-def ablation_table(out: Path, shots=(1, 4, 20, 40), encoder="dinov2",
-                   modality="rgb") -> None:
+def ablation_table(rows, out: Path, shots=(1, 4, 20, 40), modality="rgb") -> None:
     """Component ablation: each contribution added on top of the prior pipeline."""
-    values = {}
-    for tag, _proto, _otsu, path in ABLATION:
-        summary = json.loads(Path(path).read_text())["summary"][encoder][modality]
-        values[tag] = [float(summary[str(s)]["f1"]) for s in shots]
+    values = {tag: [cell(rows, "pineapple", variant, modality, s)[0] for s in shots]
+              for tag, _proto, _otsu, variant in ABLATION}
     best = [max(values[t][i] for t in values) for i in range(len(shots))]
     body = []
     for tag, proto, otsu, _path in ABLATION:
@@ -293,7 +290,7 @@ def ablation_table(out: Path, shots=(1, 4, 20, 40), encoder="dinov2",
     print(f"  wrote {out}")
 
 
-def shuffle_table(out: Path, encoders=("dinov2", "radio"),
+def shuffle_table(rows, out: Path, encoders=("dinov2", "radio"),
                   shots=(1, 4, 20, 40), all_shots=(1, 2, 4, 10, 20, 40)) -> None:
     """Aligned versus cross-block shuffled depth, on both metrics.
 
@@ -308,14 +305,10 @@ def shuffle_table(out: Path, encoders=("dinov2", "radio"),
     aligned $-$ shuffled for F1, and shuffled $-$ aligned for MAE.
     """
     label = {"dinov2": "DINOv2-B", "radio": "AM-RADIO"}
-    main = json.loads(Path("reports/fewshot_multiseed_otsu_test.json").read_text())["summary"]
-    control = json.loads(Path("reports/depth_alignment_control_test.json").read_text())["summary"]
 
     def pair(encoder, shot, metric):
-        key = ("rgb+depth" if "rgb+depth" in control[encoder]
-               else list(control[encoder])[0])
-        return (float(main[encoder]["rgb+depth"][str(shot)][metric]),
-                float(control[encoder][key][str(shot)][metric]))
+        return (cell(rows, "pineapple", encoder, "rgb+depth", shot, metric)[0],
+                cell(rows, "pineapple", f"{encoder}:shuffled_depth", "rgb+depth", shot, metric)[0])
 
     blocks = [("f1", "IoU F1 $\\uparrow$", "{:.3f}", "${:+.3f}$", 1),
               ("count_mae", "count MAE $\\downarrow$", "{:.2f}", "${:+.2f}$", -1)]
@@ -366,6 +359,93 @@ def shuffle_table(out: Path, encoders=("dinov2", "radio"),
     print(f"  wrote {out}")
 
 
+def budget_table(baselines, out: Path, shots=(1, 2, 4, 10, 20, 40)) -> None:
+    """Annotation budget: boxes in the K support images, from the episode records.
+
+    Every method receives the same boxes, so any baseline's records carry the
+    count; GeCo2's are used because it ran on all three datasets at every K.
+    """
+    sets = [("pineapple", "test", "Pineapple Plantation"),
+            ("amodal_apple", "test", "AmodalAppleSize"),
+            ("phenobench", "val", "PhenoBench")]
+    body = []
+    for dataset, split, title in sets:
+        cells = []
+        for shot in shots:
+            v = [float(r["n_exemplars"]) for r in baselines
+                 if r["method"] == "geco2" and r["dataset"] == dataset
+                 and r["query_split"] == split and r["modality"] == "rgb"
+                 and int(r["shot"]) == shot and r["n_exemplars"]]
+            cells.append(f"{np.mean(v):.0f}" if v else "--")
+        body.append(f"    {title:<20s} & " + " & ".join(cells) + " \\\\")
+    text = "\n".join([
+        "\\begin{table}[t]", "  \\centering", "  \\scriptsize",
+        "  \\setlength{\\tabcolsep}{4pt}",
+        "  \\caption{\\textbf{Annotation budget per support size.} Annotated boxes "
+        "contained in the $K$ support images, i.e.\\ the boxes every method receives, "
+        "as the mean over the five paired support draws. Counts refer to the "
+        "$544{\\times}544$ support crops used by all methods. PhenoBench is evaluated "
+        "up to $K{=}20$: support images come from distinct capture blocks, and its "
+        "training split has only 21.}",
+        "  \\label{tab:budget}",
+        "  \\begin{tabular}{l*{6}{c}}", "    \\toprule",
+        "    Dataset & " + " & ".join(f"\\textbf{{{s}}}" for s in shots) + " \\\\",
+        "    \\midrule", *body, "    \\bottomrule", "  \\end{tabular}",
+        "\\end{table}", ""])
+    out.write_text(text)
+    print(f"  wrote {out}")
+
+
+def encoder_table(rows, out: Path, shots=(1, 4, 20, 40), datasets=("pineapple",)) -> None:
+    """The same pipeline with DINOv2-B or an ImageNet ResNet-50, RGB, IoU F1.
+
+    The paper prints the pineapple block; pass all three dataset names for the
+    full comparison (the other two do not change the argument).
+    """
+    sets = [s for s in (("pineapple", "test", "Pineapple (aerial)"),
+                        ("amodal_apple", "test", "AmodalAppleSize (ground-level)"),
+                        ("phenobench", "val", "PhenoBench (aerial)")) if s[0] in datasets]
+    names = {"pet_dino": "PET-DINO", "geco2": "GeCo2"}
+    body = []
+    for index, (dataset, split, title) in enumerate(sets):
+        mean = lambda variant, s: (cell(rows, dataset, variant, "rgb", s, split=split) or (None,))[0]
+        # the strongest baseline on this dataset, by mean RGB IoU F1 over K
+        strongest = max(names, key=lambda b: np.nanmean(
+            [mean(b, s) if mean(b, s) is not None else np.nan for s in SHOTS]))
+        block = [("Ours, DINOv2-B", "dinov2"), ("Ours, ResNet-50", "resnet50"),
+                 (f"{names[strongest]} (strongest baseline)", strongest)]
+        if index:
+            body.append("    \\midrule")
+        body.append(f"    \\multicolumn{{{1 + len(shots)}}}{{@{{}}l}}{{\\textit{{{title}}}}} \\\\")
+        values = {variant: [mean(variant, s) for s in shots] for _label, variant in block}
+        for label, variant in block:
+            cells = []
+            for i, v in enumerate(values[variant]):
+                column = [values[b][i] for _l, b in block if values[b][i] is not None]
+                if v is None:
+                    cells.append("--")
+                elif abs(v - max(column)) < 1e-12:
+                    cells.append(f"\\textbf{{{v:.3f}}}")
+                else:
+                    cells.append(f"{v:.3f}")
+            body.append(f"    \\quad {label} & " + " & ".join(cells) + " \\\\")
+    text = "\n".join([
+        "\\begin{table}[t]", "  \\centering", "  \\scriptsize",
+        "  \\setlength{\\tabcolsep}{4pt}",
+        "  \\caption{\\textbf{Frozen-encoder ablation}, RGB, IoU F1, mean over the five "
+        "paired support draws. The proposed pipeline is run unchanged with DINOv2-B and "
+        "with an ImageNet-supervised ResNet-50 (layer-3 features, also a $32{\\times}32$ "
+        "grid); the strongest baseline on each dataset is shown for reference. "
+        "\\textbf{Bold} marks the best cell per dataset and support size.}",
+        "  \\label{tab:encoder}",
+        "  \\begin{tabular}{@{}l*{" + str(len(shots)) + "}{c}@{}}", "    \\toprule",
+        "    Method & " + " & ".join(f"\\textbf{{{s}}}" for s in shots) + " \\\\",
+        "    \\midrule", *body, "    \\bottomrule", "  \\end{tabular}",
+        "\\end{table}", ""])
+    out.write_text(text)
+    print(f"  wrote {out}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path,
@@ -379,8 +459,10 @@ def main() -> None:
     main_table_vertical(rows, args.out_dir / "table_pineapple_iou_vertical.tex")
     main_table(rows, args.out_dir / "table_pineapple_point.tex", "point_f1", "point")
     cross_table(rows, args.out_dir / "table_other_datasets.tex")
-    ablation_table(args.out_dir / "table_ablation.tex")
-    shuffle_table(args.out_dir / "table_shuffle_control.tex")
+    ablation_table(rows, args.out_dir / "table_ablation.tex")
+    shuffle_table(rows, args.out_dir / "table_shuffle_control.tex")
+    budget_table(load(args.csv.parent / "baselines_per_seed.csv"), args.out_dir / "table_budget.tex")
+    encoder_table(rows, args.out_dir / "table_encoder.tex")
 
 
 if __name__ == "__main__":

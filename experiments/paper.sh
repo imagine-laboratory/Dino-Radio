@@ -6,13 +6,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 bash experiments/pineapple.sh
-bash experiments/ablations.sh
 bash experiments/apple.sh
 bash experiments/phenobench.sh
+bash experiments/ablations.sh
 
-echo "### tables, figures and the per-seed CSVs  $(date -Is)"
-python analysis/export_csv.py
-python analysis/figures.py
+echo "### per-seed CSVs, tables and figures  $(date -Is)"
+python analysis/export_csv.py --results-root reports/results
 python analysis/tables.py
-python analysis/spaces_tables.py --dataset all
+python analysis/figures.py
 echo "### done  $(date -Is)"

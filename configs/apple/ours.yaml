@@ -3,11 +3,11 @@
 #   python experiments/run_ours_apple.py --config configs/apple/ours.yaml
 #
 # The dataset ships a sensor depth channel that is noisy and 24.5% invalid; the
-# paper reports predicted depth instead.  Rebuild it with
-# odfund/data/builders/replace_depth.py and point `h5` at the _da3 file.
+# paper uses Depth Anything 3 depth instead, built by
+# odfund/data/builders/replace_depth.py into the _da3 file below.
 
-h5: ${data_dir}/AmodalAppleSize_RGB-D/amodal_apple_content_544.h5
-cache_dir: ${cache_dir}/apple_content
+h5: ${data_dir}/AmodalAppleSize_RGB-D/amodal_apple_content_544_da3.h5
+cache_dir: ${cache_dir}/apple_content_da3
 encoders: [dinov2, radio]
 shots: [1, 2, 4, 10, 20, 40]
 seeds: 5

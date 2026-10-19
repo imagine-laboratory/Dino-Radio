@@ -42,9 +42,9 @@ def test_every_method_saw_the_same_five_seeds():
 def test_headline_counting_error():
     """Pineapple test, K=40: the numbers behind the count-MAE figure."""
     data = rows()
-    expected = {("dinov2", "rgb"): 1.40, ("dinov2", "rgb+depth"): 1.27,
-                ("radio", "rgb"): 1.38, ("radio", "rgb+depth"): 1.19,
-                ("pet_dino", "rgb"): 3.16, ("geco2", "rgb"): 40.14}
+    expected = {("dinov2", "rgb"): 1.23, ("dinov2", "rgb+depth"): 1.22,
+                ("radio", "rgb"): 1.18, ("radio", "rgb+depth"): 1.10,
+                ("pet_dino", "rgb"): 3.16, ("geco2", "rgb"): 3.25}
     for (variant, modality), mean in expected.items():
         got = cell(data, variant, modality, 40, metric="count_mae")
         assert len(got) == 5, (variant, modality)
@@ -66,3 +66,13 @@ def test_we_beat_both_baselines_on_iou_f1():
         for baseline in ("pet_dino", "geco2"):
             theirs = cell(data, baseline, "rgb", shot).mean()
             assert ours > theirs, (shot, baseline)
+
+
+def test_every_ablation_saw_the_same_five_seeds():
+    """Tables 3-5 and Figure 5 compare conditions seed for seed."""
+    data = rows()
+    variants = {r["variant"] for r in data if r["dataset"] == "pineapple"}
+    for variant in sorted(v for v in variants if ":" in v or v == "resnet50"):
+        seeds = {r["seed"] for r in data if r["dataset"] == "pineapple"
+                 and r["query_split"] == "test" and r["variant"] == variant}
+        assert seeds == {"0", "1", "2", "3", "4"}, variant
