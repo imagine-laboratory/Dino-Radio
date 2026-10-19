@@ -1,10 +1,8 @@
-# From Frozen Features to Field Detections
+# OD-Fund-D
 
-### Few-Shot Agricultural Object Detection with RGB and Depth
+### Training-free few-shot object detection from frozen features, with RGB and depth
 
 **No training. No fine-tuning. No learned detection head.**
-
-WACV 2027, Applications Track
 
 <p align="center">
   <img src="assets/Teaser_WACV-1.png" width="88%" alt="Teaser: a handful of annotated RGB-D support images condition a detector built directly in the feature space of a frozen encoder.">
@@ -15,9 +13,9 @@ dense feature space of a frozen encoder. The detector never updates a weight: it
 reads patch tokens out of DINOv2 or AM-RADIO, turns the support boxes into a
 whitened prototype, projects the query onto it, and decodes the resulting score
 field into instances with an Otsu threshold whose class count is fitted on the
-support set.
+support set and with geometry measured on the support boxes.
 
-On aerial pineapple imagery this reaches **2.8× the IoU F1 of the strongest
+On aerial pineapple imagery this reaches **1.5× the IoU F1 of the strongest
 evaluated baseline** at 40 support images. Predicted relative depth alone
 recovers **92% of the RGB performance** with DINOv2 at K=40, and RGB–depth
 fusion reduces counting error for both encoders — a modest, encoder-dependent
@@ -55,19 +53,23 @@ Pineapple, held-out test split, five paired seeds. Every method sees the
 
 | method | input | IoU F1 @ K=40 | count MAE @ K=40 |
 |---|---|---|---|
-| **Ours** (DINOv2-B) | RGB | **0.577 ± 0.026** | 1.40 ± 0.26 |
-| **Ours** (AM-RADIO) | RGB + D | 0.569 ± 0.021 | **1.19 ± 0.15** |
+| **Ours** (DINOv2-B) | RGB | **0.573 ± 0.028** | 1.23 ± 0.10 |
+| **Ours** (AM-RADIO) | RGB + D | 0.563 ± 0.024 | **1.10 ± 0.08** |
 | PET-DINO | RGB | 0.210 ± 0.023 | 3.16 ± 0.04 |
-| GeCo2 | RGB | 0.105 ± 0.004 | 40.14 ± 1.41 |
+| GeCo2 | RGB | 0.371 ± 0.018 | 3.25 ± 0.37 |
 
-Qualitative comparison, and the same detector transferred to two public
-datasets without any change:
+Qualitative comparison on the pineapple test split, every method at K=40:
 
 <p align="center">
-  <img src="assets/Qualitative_Results-1.png" width="30%" alt="Pineapple qualitative results.">
-  <img src="assets/Apple_qualitative-1.png" width="30%" alt="AmodalAppleSize qualitative results.">
-  <img src="assets/PhenoBench_qualitative-1.png" width="30%" alt="PhenoBench qualitative results.">
+  <img src="assets/Qualitative_Results-1.png" width="40%" alt="Pineapple qualitative results: depth, RGB, GeCo2, PET-DINO and both versions of our detector against the ground truth.">
 </p>
+
+The same detector, unchanged, transfers to AmodalAppleSize and PhenoBench, but
+not uniformly: trained detectors stay stronger on heavily occluded fruit with
+amodal boxes and on plants of widely varying size, while the support-calibrated
+decoder is at its best when objects span several feature-grid cells with a
+consistent geometry, as pineapple crowns do. `python analysis/object_statistics.py`
+measures the object statistics behind that explanation.
 
 ---
 
@@ -132,9 +134,9 @@ no RADIO download are needed at all.
 table in the paper from the committed per-seed results, in about a minute:
 
 ```bash
-pytest tests/          # 17 golden-value regression tests
-python analysis/figures.py
+pytest tests/          # detector golden values and the committed results
 python analysis/tables.py
+python analysis/figures.py
 ```
 
 ---
@@ -147,15 +149,11 @@ The pineapple dataset is released as ordinary `train/ val/ test/` directories of
 PNGs and YOLO labels. You do **not** need the 10 GB packed file — you rebuild an
 equivalent one locally in a few minutes.
 
-> **Verified:** following exactly these steps reproduces the published
-> pineapple numbers to within ordinary GPU floating-point noise — on the
-> same machine and driver used to generate the release, all five seeds and
-> all 21 metrics agreed with the stored `fewshot_multiseed_otsu_test.json`
-> to within 1e-12. That raw JSON is regenerable but is *not* committed (see
-> `.gitignore`); `reports/per_seed_csv/ours_per_seed.csv` is the tracked,
-> per-seed record to diff against on a fresh clone. Expect small
-> (sub-percent) per-seed differences across different GPUs/driver stacks —
-> the aggregate numbers should still land inside the reported ±sd.
+> **What to compare against:** the raw result JSONs are regenerable and *not*
+> committed (see `.gitignore`); `reports/per_seed_csv/ours_per_seed.csv` is the
+> tracked, per-seed record behind every number in the paper. Expect small
+> (sub-percent) per-seed differences across GPU/driver stacks — the aggregate
+> numbers should still land inside the reported ±sd.
 
 ### 1. Download
 
@@ -227,32 +225,28 @@ python experiments/run_ours.py \
 ```
 
 The first run builds the patch-token cache (a few minutes on one GPU); later
-runs reuse it. `reports/fewshot_multiseed_otsu_test.json` is the file this
-command writes on the machine it was developed on, and it is not committed
-(only its extracted per-seed rows are — see below), so compare against the
-tracked CSV instead:
+runs reuse it. Compare against the tracked per-seed CSV:
 
 ```bash
 python - <<'EOF'
 import csv, json, statistics
 mine = json.load(open("reports/my_pineapple.json"))["summary"]["dinov2"]["rgb"]["40"]
 rows = [r for r in csv.DictReader(open("reports/per_seed_csv/ours_per_seed.csv"))
-        if (r["dataset"], r["encoder"], r["modality"], r["shot"])
-           == ("pineapple", "dinov2", "rgb", "40")]
+        if (r["dataset"], r["encoder"], r["condition"], r["modality"], r["shot"])
+           == ("pineapple", "dinov2", "full", "rgb", "40")]
 ref_f1 = statistics.mean(float(r["f1"]) for r in rows)
 print(f"yours {mine['f1']:.6f}   published {ref_f1:.6f}")
 EOF
 ```
 
-You should see both numbers close to `0.577`, agreeing exactly if run on the
-same GPU/driver stack the release was built on, and within ordinary
-floating-point noise otherwise.
+You should see both numbers close to `0.573`, within ordinary floating-point
+noise.
 
 ### Two things that will trip you up
 
 * **Always start from the config.** The bare CLI defaults are *not* the paper's
   settings — `--salience-recall-quantile` defaults to `None` where the paper
-  uses `0.15`, which alone drops IoU F1 from 0.577 to 0.185. Use
+  uses `0.15`, which alone collapses IoU F1. Use
   `--config configs/pineapple/ours.yaml` and override single flags from there.
 * **The detector sees a centre crop.** Frames in the archive are the full
   960×544 with labels relative to that, but inference takes a deterministic
@@ -271,18 +265,19 @@ All three datasets, both baselines, the ablations and the depth control:
 bash experiments/paper.sh
 ```
 
-or one dataset at a time:
+or one stage at a time:
 
 ```bash
-bash experiments/pineapple.sh    # main result: test split, 5 seeds
-bash experiments/ablations.sh    # component ablation + shuffled-depth control
+bash experiments/pineapple.sh    # DINOv2-B, AM-RADIO, ResNet-50, both baselines
 bash experiments/apple.sh
 bash experiments/phenobench.sh
+bash experiments/ablations.sh    # prototype + decoder ablations, shuffled-depth control
 ```
 
-Every stage skips whatever already has a result, so an interrupted run resumes
-by re-invoking the same script. The first run is dominated by building the
-patch-token caches.
+Every result lands in `reports/results/` (`ours/`, `ablations/`,
+`control/`, `baselines/`). Every stage skips whatever already has a result, so
+an interrupted run resumes by re-invoking the same script. The first run is
+dominated by building the patch-token caches.
 
 Dataset downloads and build commands: [docs/datasets.md](docs/datasets.md).
 The two external baselines each need their own checkout, environment and
@@ -293,10 +288,13 @@ numbers.
 Then regenerate the paper's artefacts:
 
 ```bash
-python analysis/export_csv.py    # per-seed CSVs from the result JSONs
-python analysis/figures.py       # figures
-python analysis/tables.py        # tables
+python analysis/export_csv.py    # per-seed CSVs from reports/results
+python analysis/tables.py        # Tables 1-6
+python analysis/figures.py       # Figures 4-5 (and alternative layouts)
 ```
+
+PET-DINO's rows are the submitted runs, kept verbatim in
+`reports/per_seed_csv/pet_dino_runs.csv`; the export copies them unchanged.
 
 ---
 
@@ -312,16 +310,30 @@ Four stages, one module each in [`odfund/detector/`](odfund/detector):
 |---|---|---|
 | prototype | `prototypes.py` | support boxes → whitened (Fisher) direction over an area ladder |
 | threshold | `otsu.py` | two-class and exact multi-level Otsu |
-| decode | `decode.py` | score field → instances, conditioned on the support set |
+| decode | `decode.py` | score field → connected regions → support-conditioned merging, box correction and acceptance |
 | score | `metrics.py` | IoU F1, point F1, counting error |
 
-Three design choices carry the result, and each is ablated in the paper:
+The prototype and threshold choices are ablated in the paper (Table 4):
 
 | flag | paper default | what turning it off does |
 |---|---|---|
 | `--prototype` | `whitened` | `cosine` uses the plain mean-difference direction |
 | `--shrinkage` | `auto` | ratio rule `α = D/(D+n)`; also accepts a float or `ledoit-wolf` |
 | `--otsu-classes` | `auto` | fits the class count on support; `2` forces classic Otsu |
+
+and so is each stage of the decoder (Figure 5), added in turn to the connected
+Otsu regions:
+
+| flag | paper default | what it switches |
+|---|---|---|
+| `--merge` / `--no-merge` | on | merging disconnected regions that match the support geometry better together |
+| `--box-correction` / `--no-box-correction` | on | the support-measured size correction and centre offset |
+| `--acceptance` | `full` | `quality`: geometry threshold only; `none`: keep every region |
+| `--split` | off | a marker-controlled watershed split; it did not raise IoU F1 on any dataset and raised count MAE on all three, so it is not part of the method |
+
+<p align="center">
+  <img src="assets/fig_decoder_ablation-1.png" width="60%" alt="Decoder ablation: IoU F1 and count MAE as each decoder stage is added.">
+</p>
 
 Any key in a config is also a command-line flag, and the flag wins:
 
@@ -330,13 +342,9 @@ python experiments/run_ours.py --config configs/pineapple/ours.yaml \
     --prototype cosine --otsu-classes 2 --out reports/ablation_cosine_c2.json
 ```
 
-Which frozen readout space you use also matters; the paper sweeps DINOv2-B,
-AM-RADIO, and AM-RADIO's four distilled heads:
-
-<p align="center">
-  <img src="assets/fig_readout_spaces-1.png" width="46%" alt="IoU F1 by frozen readout space.">
-  <img src="assets/fig_modality_gap-1.png" width="46%" alt="Modality gap between RGB and predicted depth.">
-</p>
+The frozen encoder matters too: replacing DINOv2-B with an ImageNet ResNet-50
+(`--encoders resnet50`) lowers IoU F1 at every support size, yet on pineapple
+the same pipeline still beats the strongest baseline from K=4 onward (Table 5).
 
 ---
 
@@ -349,7 +357,7 @@ odfund/                 the library — import it, never run it
   data/
     h5.py               reader for the packed datasets
     builders/           raw release → one packed HDF5, one module per dataset
-  encoders/backbones.py frozen DINOv2 / AM-RADIO, and the patch-token cache
+  encoders/backbones.py frozen DINOv2 / AM-RADIO (and the ResNet-50 control), and the patch-token cache
   detector/             prototypes · otsu · geometry · decode · metrics
   baselines/            PET-DINO and GeCo2, each driven in its own interpreter
 
@@ -359,12 +367,13 @@ experiments/            what you actually run
   run_baselines.py      PET-DINO and GeCo2
   *.sh                  resumable drivers, one per dataset, plus paper.sh
 
-analysis/               figures, tables, CSV export, diagnostics
+analysis/               figures, tables, CSV export, object statistics, diagnostics
 configs/                one directory per dataset
 docs/                   backbones · baselines · datasets
-tests/                  golden-value regression tests, no GPU or data needed
+tests/                  golden-value and results regression tests, no GPU or data needed
 assets/                 figures used in this README
 reports/per_seed_csv/   per-seed results, committed so figures rebuild offline
+reports/results/  raw result JSONs written by experiments/*.sh (not committed)
 ```
 
 The dependency graph inside `detector/` is acyclic: `geometry`, `otsu` and
@@ -409,22 +418,21 @@ No weights are stored in this repository.
   on the capture-block table and the seed. Differences are measured within seed.
 * **Blocks, not frames.** Episodes draw whole capture blocks, so near-duplicate
   frames of one physical scene cannot straddle the support/query boundary.
-* **Test split.** Pineapple results are on the held-out test split; `val` was
-  used during development only.
+* **Test split.** Pineapple and AmodalAppleSize results are on held-out test
+  splits; the pineapple `val` split was used during development only.
+  PhenoBench withholds its test annotations, so its official validation split
+  is the query set.
+* **Baselines.** Both run from released weights without target-domain
+  fine-tuning. GeCo2 takes its exemplars from the support images (not the
+  query), rescales each image so the mean exemplar side is 80 px as its release
+  does, and keeps detections above 0.33 of the highest objectness score — see
+  [`odfund/baselines/geco2.py`](odfund/baselines/geco2.py). PET-DINO uses its
+  default score threshold of 0.3.
 
 ---
 
 ## Citation
 
-```bibtex
-@inproceedings{gonzalez2027frozen,
-  title     = {From Frozen Features to Field Detections: Few-Shot Agricultural
-               Object Detection with RGB and Depth},
-  author    = {Gonzalez Hernandez, Manfred},
-  booktitle = {IEEE/CVF Winter Conference on Applications of Computer Vision (WACV),
-               Applications Track},
-  year      = {2027}
-}
-```
+Citation details will be added after the review period.
 
 Released under the [MIT License](LICENSE).
