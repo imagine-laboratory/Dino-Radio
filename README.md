@@ -11,9 +11,9 @@
   <strong>WACV 2027, Applications Track</strong>
   <br><br>
 
-  <a href="https://scholar.google.com/citations?user=O3hhdFQAAAAJ&hl=en" target="_blank">Manfred&nbsp;Gonzalez-Hernandez</a><sup>1,†</sup> &ensp; <b>&middot;</b> &ensp;
-  <a href="https://scholar.google.com/citations?user=vipkAKEAAAAJ&hl=en" target="_blank">Danny&nbsp;Xie-Li</a><sup>2</sup> &ensp; <b>&middot;</b> &ensp;
-  <a href="https://scholar.google.com/citations?user=j02Fj8EAAAAJ&hl=en" target="_blank">Fabian&nbsp;Fallas-Moya</a><sup>3</sup> &ensp; <b>&middot;</b> &ensp;
+  <a>Manfred&nbsp;Gonzalez-Hernandez</a><sup>1,†</sup> &ensp; <b>&middot;</b> &ensp;
+  <a>Danny&nbsp;Xie-Li</a><sup>2</sup> &ensp; <b>&middot;</b> &ensp;
+  <a>Fabian&nbsp;Fallas-Moya</a><sup>3</sup> &ensp; <b>&middot;</b> &ensp;
   Camile&nbsp;Lendering<sup>1</sup>
   Joaquín&nbsp;Figueira<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
   Erkut&nbsp;Akdag<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
