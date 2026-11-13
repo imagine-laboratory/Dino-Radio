@@ -14,7 +14,7 @@
   <a>Manfred&nbsp;Gonzalez-Hernandez</a><sup>1,†</sup> &ensp; <b>&middot;</b> &ensp;
   <a>Danny&nbsp;Xie-Li</a><sup>2</sup> &ensp; <b>&middot;</b> &ensp;
   <a>Fabian&nbsp;Fallas-Moya</a><sup>3</sup> &ensp; <b>&middot;</b> &ensp;
-  Camile&nbsp;Lendering<sup>1</sup>
+  Camile&nbsp;Lendering<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
   Joaquín&nbsp;Figueira<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
   Erkut&nbsp;Akdag<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
   Giacomo&nbsp;D'Amicantonio<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
