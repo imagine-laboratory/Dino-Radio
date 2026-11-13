@@ -1,10 +1,34 @@
-# Object Detection in the Latent Space
 
-### Few-Shot Agricultural Object Detection with RGB and Depth
+<h1 align="center">
+  <span style="color: teal; font-family: Consolas;">Decoding Frozen Vision Representations for Training-Free Few-Shot Pineapple Detection
+</h1>
 
-**No training. No fine-tuning. No learned detection head.**
+<p align="center">
+  <strong>No training. No fine-tuning. No learned detection head.</strong>
+</p>
 
-WACV 2027, Applications Track
+<div align="center">
+  <strong>WACV 2027, Applications Track</strong>
+  <br><br>
+
+  <a href="https://scholar.google.com/citations?user=O3hhdFQAAAAJ&hl=en" target="_blank">Manfred&nbsp;Gonzalez-Hernandez</a><sup>1,†</sup> &ensp; <b>&middot;</b> &ensp;
+  <a href="https://scholar.google.com/citations?user=vipkAKEAAAAJ&hl=en" target="_blank">Danny&nbsp;Xie-Li</a><sup>2</sup> &ensp; <b>&middot;</b> &ensp;
+  <a href="https://scholar.google.com/citations?user=j02Fj8EAAAAJ&hl=en" target="_blank">Fabian&nbsp;Fallas-Moya</a><sup>3</sup> &ensp; <b>&middot;</b> &ensp;
+  Camile&nbsp;Lendering<sup>1</sup>
+  Joaquín&nbsp;Figueira<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
+  Erkut&nbsp;Akdag<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
+  Giacomo&nbsp;D'Amicantonio<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
+  Egor&nbsp;Bondarev<sup>1</sup>
+
+  <sup>1</sup> Eindhoven University of Technology
+  <sup>2</sup> University of Luxembourg
+  <sup>3</sup> Universidad de Costa Rica
+
+  <sup>†</sup> Corresponding author:
+  <a href="mailto:m.gonzalez.hernandez@tue.nl">m.gonzalez.hernandez@tue.nl</a>
+</div>
+
+---
 
 <p align="center">
   <img src="assets/Teaser_WACV-1.png" width="70%" alt="Teaser: a handful of annotated RGB-D support images condition a detector built directly in the feature space of a frozen encoder.">
