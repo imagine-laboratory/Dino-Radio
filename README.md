@@ -7,6 +7,8 @@
   <strong>No training. No fine-tuning. No learned detection head.</strong>
 </p>
 
+
+
 <div align="center">
   <strong>WACV 2027, Applications Track</strong>
   <br><br>
@@ -27,6 +29,31 @@
   <sup>†</sup> Corresponding author:
   <a href="mailto:m.gonzalez.hernandez@tue.nl">m.gonzalez.hernandez@tue.nl</a>
 </div>
+
+<p align="center">
+  <!-- Publication -->
+  <a href="https://openaccess.thecvf.com/">
+    <img src="https://img.shields.io/badge/WACV-2027-blue.svg" alt="WACV HARVEST Workshop 2027">
+  </a>
+  <a href="https://github.com/ManfredGonzalez/OD-Fund-D">
+    <img src="https://img.shields.io/badge/Status-Accepted-success.svg" alt="Accepted">
+  </a>
+
+  <!-- Repository -->
+
+  <!-- License and implementation -->
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License">
+  </a>
+  <img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python">
+  <img src="https://img.shields.io/badge/Framework-PyTorch-ee4c2c.svg" alt="PyTorch">
+
+  <!-- Dataset -->
+  <a href="">
+    <img src="https://img.shields.io/badge/Dataset-Pineapple%20Plantation-orange.svg" alt="Dataset">
+  </a>
+  <img src="https://img.shields.io/badge/Annotations-17.6K-brightgreen.svg" alt="17.6K annotations">
+</p>
 
 ---
 
