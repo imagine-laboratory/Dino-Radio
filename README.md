@@ -10,7 +10,7 @@
 
 
 <div align="center">
-  <strong>WACV 2027, Applications Track</strong>
+  <strong>WACV HARVEST Workshop 2027, Applications Track</strong>
   <br><br>
 
   <a>Manfred&nbsp;Gonzalez-Hernandez</a><sup>1,†</sup> &ensp; <b>&middot;</b> &ensp;
