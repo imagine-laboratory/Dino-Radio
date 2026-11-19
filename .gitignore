@@ -72,3 +72,4 @@ __pycache__/
 # The manuscript itself is kept out of the code release; drop this line to
 # include it.
 /paper/
+chain_ids.txt
