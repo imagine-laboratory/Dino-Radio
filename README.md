@@ -1,11 +1,66 @@
-# OD-Fund-D
 
-### Training-free few-shot object detection from frozen features, with RGB and depth
-
-**No training. No fine-tuning. No learned detection head.**
+<h1 align="center">
+  <span style="color: teal; font-family: Consolas;">Decoding Frozen Vision Representations for Training-Free Few-Shot Pineapple Detection
+</h1>
 
 <p align="center">
-  <img src="assets/Teaser_WACV-1.png" width="88%" alt="Teaser: a handful of annotated RGB-D support images condition a detector built directly in the feature space of a frozen encoder.">
+  <strong>No training. No fine-tuning. No learned detection head.</strong>
+</p>
+
+
+
+<div align="center">
+  <strong>WACV HARVEST Workshop 2027, Applications Track</strong>
+  <br><br>
+
+  <a>Manfred&nbsp;Gonzalez-Hernandez</a><sup>1,†</sup> &ensp; <b>&middot;</b> &ensp;
+  <a>Danny&nbsp;Xie-Li</a><sup>2</sup> &ensp; <b>&middot;</b> &ensp;
+  <a>Fabian&nbsp;Fallas-Moya</a><sup>3</sup> &ensp; <b>&middot;</b> &ensp;
+  Camile&nbsp;Lendering<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
+  Joaquín&nbsp;Figueira<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
+  Erkut&nbsp;Akdag<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
+  Giacomo&nbsp;D'Amicantonio<sup>1</sup> &ensp; <b>&middot;</b> &ensp;
+  Egor&nbsp;Bondarev<sup>1</sup>
+
+  <sup>1</sup> Eindhoven University of Technology
+  <sup>2</sup> University of Luxembourg
+  <sup>3</sup> Universidad de Costa Rica
+
+  <sup>†</sup> Corresponding author:
+  <a href="mailto:m.gonzalez.hernandez@tue.nl">m.gonzalez.hernandez@tue.nl</a>
+</div>
+
+<p align="center">
+  <!-- Publication -->
+  <a href="https://openaccess.thecvf.com/">
+    <img src="https://img.shields.io/badge/WACV-2027-blue.svg" alt="WACV HARVEST Workshop 2027">
+  </a>
+  <a href="https://github.com/imagine-laboratory/Dino-Radio">
+    <img src="https://img.shields.io/badge/Status-Accepted-success.svg" alt="Accepted">
+  </a>
+
+  <!-- Repository -->
+
+  <!-- License and implementation -->
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License">
+  </a>
+  <img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python">
+  <img src="https://img.shields.io/badge/Framework-PyTorch-ee4c2c.svg" alt="PyTorch">
+
+  <!-- Dataset -->
+  <a href="">
+    <img src="https://img.shields.io/badge/Dataset-Pineapple%20Plantation-orange.svg" alt="Dataset">
+  </a>
+  <img src="https://img.shields.io/badge/Annotations-17.6K-brightgreen.svg" alt="17.6K annotations">
+</p>
+
+---
+
+<p align="center">
+  <img src="assets/Teaser_WACV-1.png" width="70%" alt="Teaser: a handful of annotated RGB-D support images condition a detector built directly in the feature space of a frozen encoder.">
+  <br>
+  <em><strong>Figure 1.</strong> Method overview: annotated RGB-D support images condition a detector in the dense feature space of a frozen encoder.</em>
 </p>
 
 A handful of annotated support images condition a detector built directly in the
@@ -49,6 +104,8 @@ Pineapple, held-out test split, five paired seeds. Every method sees the
 <p align="center">
   <img src="assets/fig_pineapple_main-1.png" width="46%" alt="IoU F1 against support size for RGB, depth, and RGB+D.">
   <img src="assets/fig_pineapple_mae_shots-1.png" width="46%" alt="Counting error against support size.">
+  <br>
+  <em><strong>Figure 2.</strong> Pineapple test results across support-set sizes: IoU F1 (left) and counting MAE (right) for RGB, depth, and RGB-depth fusion.</em>
 </p>
 
 | method | input | IoU F1 @ K=40 | count MAE @ K=40 |
@@ -78,8 +135,8 @@ measures the object statistics behind that explanation.
 Conda is the only supported environment manager.
 
 ```bash
-git clone https://github.com/ManfredGonzalez/OD-Fund-D.git
-cd OD-Fund-D
+git clone https://github.com/imagine-laboratory/Dino-Radio.git
+cd Dino-Radio
 conda env create -f environment.yml      # also installs this repo, editable
 conda activate odfund
 ```
@@ -302,6 +359,8 @@ PET-DINO's rows are the submitted runs, kept verbatim in
 
 <p align="center">
   <img src="assets/WACV_pipeline-1.png" width="94%" alt="Pipeline: frozen encoder, whitened support prototype, score field, support-conditioned Otsu decoding.">
+  <br>
+  <em><strong>Figure 4.</strong> Detection pipeline from frozen feature extraction and prototype whitening to score-field construction and support-conditioned Otsu decoding.</em>
 </p>
 
 Four stages, one module each in [`odfund/detector/`](odfund/detector):
@@ -407,7 +466,7 @@ No weights are stored in this repository.
 
 ---
 
-## Notes for reviewers
+## Final notes
 
 * **Nothing is trained.** There is no optimiser anywhere in `odfund/`. The only
   fitted quantities are the prototype, the Otsu class count and the acceptance
@@ -433,6 +492,6 @@ No weights are stored in this repository.
 
 ## Citation
 
-Citation details will be added after the review period.
+Citation details will be added once the proceedings are published.
 
 Released under the [MIT License](LICENSE).
